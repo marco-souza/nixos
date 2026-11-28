@@ -190,25 +190,32 @@ func TestGrillTurnErrors(t *testing.T) {
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, repo string)
-		want  string
+		want  func(repo string) []string
 		isCmd bool
 	}{
-		{"no job.json", func(*testing.T, string) {}, "no job j1 (see: factory status)", true},
+		{"no job.json", func(*testing.T, string) {}, func(string) []string { return []string{"no job j1 (see: factory status)"} }, true},
 		{"bad config", func(t *testing.T, repo string) {
 			jobWith(t, repo, `{"version":3}`)
 			if err := os.WriteFile(filepath.Join(repo, ".factory.json"), []byte(`{"nope":1}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		}, `"nope"`, false},
-		{"bad job version", func(t *testing.T, repo string) { jobWith(t, repo, `{"version":2}`) }, "not a factory v", false},
+		}, func(repo string) []string {
+			return []string{filepath.Join(repo, ".factory.json"), `unknown field "nope"`}
+		}, false},
+		{"bad job version", func(t *testing.T, repo string) { jobWith(t, repo, `{"version":2}`) }, func(string) []string { return []string{"not a factory v"} }, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			repo := t.TempDir()
 			c.setup(t, repo)
 			_, err := GrillTurn(context.Background(), repo, "j1", deps.Deps{Now: time.Now, Log: func(string) {}}, nil)
-			if err == nil || !strings.Contains(err.Error(), c.want) {
-				t.Fatalf("err = %v, want it to contain %q", err, c.want)
+			if err == nil {
+				t.Fatal("err = nil")
+			}
+			for _, w := range c.want(repo) {
+				if !strings.Contains(err.Error(), w) {
+					t.Fatalf("err = %v, want it to contain %q", err, w)
+				}
 			}
 			if isCommandError(err) != c.isCmd {
 				t.Errorf("command error = %v, want %v (%v)", isCommandError(err), c.isCmd, err)

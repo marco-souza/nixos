@@ -31,18 +31,18 @@ func IsTerminal(f *os.File) bool {
 // UseColor is true when output to w should be colored: see colorRule.
 func UseColor(w io.Writer) bool {
 	f, ok := w.(*os.File)
-	_, noColor := os.LookupEnv("NO_COLOR")
-	return colorRule(os.Getenv("FORCE_COLOR"), noColor, ok && IsTerminal(f))
+	return colorRule(os.LookupEnv, ok && IsTerminal(f))
 }
 
 // colorRule is the one color rule: a FORCE_COLOR other than empty or 0 turns
 // color on; otherwise any NO_COLOR, even empty, turns it off; otherwise the
 // writer must be a terminal.
-func colorRule(force string, noColorSet, terminal bool) bool {
-	if force != "" && force != "0" {
+func colorRule(lookup func(string) (string, bool), terminal bool) bool {
+	if force, _ := lookup("FORCE_COLOR"); force != "" && force != "0" {
 		return true
 	}
-	return !noColorSet && terminal
+	_, noColor := lookup("NO_COLOR")
+	return !noColor && terminal
 }
 
 // Style is a color the formatter uses.

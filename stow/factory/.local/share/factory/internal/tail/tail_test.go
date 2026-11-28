@@ -134,24 +134,26 @@ func TestLastTool(t *testing.T) {
 
 func TestUseColor(t *testing.T) {
 	cases := []struct {
-		name, force string
-		noColorSet  bool
-		terminal    bool
-		want        bool
+		name     string
+		env      map[string]string
+		terminal bool
+		want     bool
 	}{
-		{"terminal, no variable", "", false, true, true},
-		{"terminal, NO_COLOR", "", true, true, false},
-		{"terminal, empty NO_COLOR", "", true, true, false},
-		{"no terminal", "", false, false, false},
-		{"force on a non-terminal", "1", false, false, true},
-		{"force wins over NO_COLOR", "1", true, false, true},
-		{"force 0 on a terminal", "0", false, true, true},
-		{"force 0 elsewhere", "0", false, false, false},
-		{"force 0 with NO_COLOR", "0", true, true, false},
+		{"terminal, no variable", nil, true, true},
+		{"terminal, NO_COLOR=1", map[string]string{"NO_COLOR": "1"}, true, false},
+		{"terminal, empty NO_COLOR", map[string]string{"NO_COLOR": ""}, true, false},
+		{"no terminal", nil, false, false},
+		{"force on a non-terminal", map[string]string{"FORCE_COLOR": "1"}, false, true},
+		{"force wins over NO_COLOR", map[string]string{"FORCE_COLOR": "1", "NO_COLOR": "1"}, false, true},
+		{"force 0 on a terminal", map[string]string{"FORCE_COLOR": "0"}, true, true},
+		{"force 0 elsewhere", map[string]string{"FORCE_COLOR": "0"}, false, false},
+		{"force 0 with NO_COLOR", map[string]string{"FORCE_COLOR": "0", "NO_COLOR": "1"}, true, false},
+		{"force 0 with empty NO_COLOR", map[string]string{"FORCE_COLOR": "0", "NO_COLOR": ""}, true, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := colorRule(c.force, c.noColorSet, c.terminal); got != c.want {
+			lookup := func(k string) (string, bool) { v, ok := c.env[k]; return v, ok }
+			if got := colorRule(lookup, c.terminal); got != c.want {
 				t.Errorf("got %v, want %v", got, c.want)
 			}
 		})
