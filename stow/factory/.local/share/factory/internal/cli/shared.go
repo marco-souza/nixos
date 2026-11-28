@@ -15,6 +15,7 @@ import (
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
 	"github.com/marco-souza/nixos/stow/factory/internal/machine"
 	"github.com/marco-souza/nixos/stow/factory/internal/proc"
+	"github.com/marco-souza/nixos/stow/factory/internal/tail"
 	"github.com/marco-souza/nixos/stow/factory/internal/ui"
 )
 
@@ -96,10 +97,5 @@ func isCommandError(err error) bool {
 func ctxOf(cmd *cobra.Command) context.Context { return cmd.Context() }
 
 func stdinIsTerminal() bool {
-	return isTerminal(os.Stdin) && isTerminal(os.Stdout)
-}
-
-func isTerminal(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return tail.IsTerminal(os.Stdin) && tail.IsTerminal(os.Stdout)
 }

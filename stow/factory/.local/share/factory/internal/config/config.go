@@ -22,6 +22,9 @@ const (
 	Pi     Harness = "pi"
 )
 
+// Valid is true for a harness a job can run on.
+func (h Harness) Valid() bool { return slices.Contains(Harnesses, h) }
+
 // Tier is a role's model and timeout class.
 type Tier string
 
@@ -33,7 +36,8 @@ const (
 )
 
 var (
-	harnesses = []Harness{Claude, Pi}
+	// Harnesses are the harnesses a job can run on.
+	Harnesses = []Harness{Claude, Pi}
 	tiers     = []Tier{High, Medium, Low}
 
 	// KnownValidators are the validator roles a config may list.
@@ -165,12 +169,12 @@ func (c Config) validate() error {
 			return fmt.Errorf("unknown validator %q (known: %s)", v, strings.Join(KnownValidators, ", "))
 		}
 	}
-	if !slices.Contains(harnesses, c.DefaultHarness) {
-		return fmt.Errorf("unknown defaultHarness %q (known: %s)", c.DefaultHarness, joinNames(harnesses))
+	if !c.DefaultHarness.Valid() {
+		return fmt.Errorf("unknown defaultHarness %q (known: %s)", c.DefaultHarness, JoinNames(Harnesses))
 	}
 	for h, byTier := range c.Models {
-		if !slices.Contains(harnesses, h) {
-			return fmt.Errorf("unknown harness %q in models (known: %s)", h, joinNames(harnesses))
+		if !h.Valid() {
+			return fmt.Errorf("unknown harness %q in models (known: %s)", h, JoinNames(Harnesses))
 		}
 		for t := range byTier {
 			if err := checkTier(t); err != nil {
@@ -195,12 +199,13 @@ func (c Config) validate() error {
 
 func checkTier(t Tier) error {
 	if !slices.Contains(tiers, t) {
-		return fmt.Errorf("unknown tier %q (known: %s)", t, joinNames(tiers))
+		return fmt.Errorf("unknown tier %q (known: %s)", t, JoinNames(tiers))
 	}
 	return nil
 }
 
-func joinNames[T ~string](xs []T) string {
+// JoinNames is xs as a comma-separated list, for messages.
+func JoinNames[T ~string](xs []T) string {
 	s := make([]string, len(xs))
 	for i, x := range xs {
 		s[i] = string(x)

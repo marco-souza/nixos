@@ -61,8 +61,8 @@ func create(ctx context.Context, repo, feature string, o NewOptions, d deps.Deps
 	if h == "" {
 		h = cfg.DefaultHarness
 	}
-	if h != config.Claude && h != config.Pi {
-		return job.Job{}, &machine.CommandError{Msg: fmt.Sprintf("unknown harness %q (claude, pi)", h)}
+	if !h.Valid() {
+		return job.Job{}, &machine.CommandError{Msg: fmt.Sprintf("unknown harness %q (%s)", h, config.JoinNames(config.Harnesses))}
 	}
 	if err := d.GH.Preflight(ctx); err != nil {
 		return job.Job{}, err

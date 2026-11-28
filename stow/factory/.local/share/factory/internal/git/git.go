@@ -86,39 +86,6 @@ func (g *Git) CreateWorktree(ctx context.Context, branch, path, base string) err
 	return err
 }
 
-// CommitPaths stages the paths that exist in cwd and commits them. It reports
-// whether a commit was made.
-func (g *Git) CommitPaths(ctx context.Context, cwd string, paths []string, message string) (bool, error) {
-	var existing []string
-	for _, p := range paths {
-		if _, err := os.Stat(filepath.Join(cwd, p)); err == nil {
-			existing = append(existing, p)
-		}
-	}
-	if len(existing) == 0 {
-		return false, nil
-	}
-	if _, err := g.git(ctx, cwd, append([]string{"add", "--"}, existing...)...); err != nil {
-		return false, err
-	}
-	argv := []string{"git", "diff", "--cached", "--quiet"}
-	staged, err := g.Exec.Run(ctx, argv, proc.Opts{Dir: cwd})
-	if err != nil {
-		return false, err
-	}
-	switch staged.Code {
-	case 0:
-		return false, nil
-	case 1:
-	default:
-		return false, proc.Check(argv, staged)
-	}
-	if _, err := g.git(ctx, cwd, "commit", "-m", message); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
 // Head is the commit HEAD points at in cwd.
 func (g *Git) Head(ctx context.Context, cwd string) (string, error) {
 	r, err := g.git(ctx, cwd, "rev-parse", "HEAD")

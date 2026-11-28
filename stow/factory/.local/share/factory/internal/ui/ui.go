@@ -4,6 +4,8 @@ package ui
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -30,9 +32,12 @@ const (
 	Cyan   Color = "36"
 )
 
-// Paint is s in color; plain when NO_COLOR is set or stdout is not a TTY.
-func Paint(c Color, s string) string {
-	if !tail.UseColor() {
+// Paint is s in color, by the rule for stdout.
+func Paint(c Color, s string) string { return PaintTo(os.Stdout, c, s) }
+
+// PaintTo is s in color, by the rule for w: see tail.UseColor.
+func PaintTo(w io.Writer, c Color, s string) string {
+	if !tail.UseColor(w) {
 		return s
 	}
 	return "\x1b[" + string(c) + "m" + s + "\x1b[0m"

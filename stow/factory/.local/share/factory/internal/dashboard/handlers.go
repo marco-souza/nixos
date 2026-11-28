@@ -19,6 +19,8 @@ import (
 	"strings"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/app"
+	"github.com/marco-souza/nixos/stow/factory/internal/config"
+	"github.com/marco-souza/nixos/stow/factory/internal/handoff"
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
 	"github.com/marco-souza/nixos/stow/factory/internal/machine"
 )
@@ -32,15 +34,6 @@ const (
 
 // The tabs of the drawer, in order.
 var tabs = []string{"timeline", "docs", "trips", "logs"}
-
-// docKinds are the job's docs: the name shown and the file in <jobDir>/docs/.
-var docKinds = []struct{ Name, File string }{
-	{"requirements", "requirements"},
-	{"tech discovery", "tech-discovery"},
-	{"design", "design"},
-	{"spec", "spec"},
-	{"test plan", "test-plan"},
-}
 
 // render writes the template, or a 500 when it fails.
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
@@ -209,10 +202,10 @@ func activity(file string) []activityLine {
 
 func (s *Server) docsTab(d *drawerView, j job.Job, p job.Paths) {
 	var written []string
-	for _, k := range docKinds {
-		rel := "docs/" + k.File + ".md"
+	for _, k := range job.DocKinds {
+		rel := "docs/" + k + ".md"
 		_, err := os.Stat(filepath.Join(p.JobDir, filepath.FromSlash(rel)))
-		d.Docs = append(d.Docs, docItem{Name: k.Name, Path: rel, Exists: err == nil})
+		d.Docs = append(d.Docs, docItem{Name: strings.ReplaceAll(k, "-", " "), Path: rel, Exists: err == nil})
 		if err == nil {
 			written = append(written, rel)
 		}
@@ -223,11 +216,7 @@ func (s *Server) docsTab(d *drawerView, j job.Job, p job.Paths) {
 	s.openPane(d, j, "No docs yet.", len(written) > 0 || d.Current != "")
 }
 
-var (
-	lenses     = []string{"product", "security", "code", "ux", "ui"}
-	validators = []string{"e2e", "user", "load", "capacity"}
-	tripFileRe = regexp.MustCompile(`^(review|validation)-(.+)\.md$`)
-)
+var tripFileRe = regexp.MustCompile(`^(review|validation)-(.+)\.md$`)
 
 // order sorts names by their place in want; the unknown go last.
 func order(names []string, want []string) []string {
@@ -309,7 +298,7 @@ func (s *Server) tripsTab(d *drawerView, j job.Job, p job.Paths) {
 				names = append(names, m[2])
 			}
 		}
-		for _, l := range order(slices.Compact(slices.Sorted(slices.Values(names))), lenses) {
+		for _, l := range order(slices.Compact(slices.Sorted(slices.Values(names))), handoff.Lenses) {
 			v := ""
 			if rec != nil {
 				v = rec.Reviews[l]
@@ -337,7 +326,7 @@ func (s *Server) tripsTab(d *drawerView, j job.Job, p job.Paths) {
 				names = append(names, m[2])
 			}
 		}
-		for _, v := range order(slices.Compact(slices.Sorted(slices.Values(names))), validators) {
+		for _, v := range order(slices.Compact(slices.Sorted(slices.Values(names))), config.KnownValidators) {
 			verdict := ""
 			if rec != nil {
 				verdict = rec.Validations[v]

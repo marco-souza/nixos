@@ -26,8 +26,8 @@ type Resolved struct {
 // harness comes only from the job. A role's tier override beats its own
 // tier, and its timeout override beats the tier's.
 func Resolve(role Role, h config.Harness, cfg config.Config) (Resolved, error) {
-	if h != config.Claude && h != config.Pi {
-		return Resolved{}, &Error{fmt.Sprintf("role %s: unknown harness %q (claude, pi)", role.Name, h)}
+	if !h.Valid() {
+		return Resolved{}, &Error{fmt.Sprintf("role %s: unknown harness %q (%s)", role.Name, h, config.JoinNames(config.Harnesses))}
 	}
 	o := cfg.Roles[role.Name]
 	tier := role.Tier
@@ -55,14 +55,11 @@ type TaskContext struct {
 	Target string
 }
 
-// docKinds are the job's docs, in the order the Docs line lists them.
-var docKinds = []string{"requirements", "tech-discovery", "design", "spec", "test-plan"}
-
 // TaskPrompt is the first message an agent gets. Every path is absolute.
 func TaskPrompt(c TaskContext) string {
 	j := c.Job
-	docs := make([]string, len(docKinds))
-	for i, k := range docKinds {
+	docs := make([]string, len(job.DocKinds))
+	for i, k := range job.DocKinds {
 		docs[i] = k + "=" + c.Paths.Doc(k)
 	}
 	lines := []string{

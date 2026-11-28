@@ -46,7 +46,7 @@ type run struct {
 func newRun(repo, id string, d deps.Deps) (*run, error) {
 	paths := job.NewPaths(repo, id)
 	if _, err := os.Stat(paths.JobFile); err != nil {
-		return nil, fmt.Errorf("no job %s in %s", id, paths.JobsDir)
+		return nil, fmt.Errorf("no job %s in %s: %w", id, paths.JobsDir, err)
 	}
 	cfg, err := config.Load(repo)
 	if err != nil {
@@ -161,6 +161,10 @@ func (r *run) stop(ctx context.Context, moved bool) Result {
 		r.deps.Notify(ctx, j.ID+" needs you", why)
 	}
 	r.deps.Log(j.ID + ": " + why)
+	if j.Stage == job.StageNeedsHuman && j.WaitingFor == job.WaitFailure && j.Reason != "" {
+		// A background driver's log is all there is: keep the whole reason in it.
+		r.deps.Log(j.ID + ": " + j.Reason)
+	}
 	if hint := ui.NextHint(j); hint != "" {
 		r.deps.Log(j.ID + ": next: " + hint)
 	}
@@ -241,13 +245,10 @@ func verdicts(rec map[string]string) string {
 	return strings.Join(odd, ", ")
 }
 
-// docKinds are the job's docs, in the order the PR's Docs line lists them.
-var docKinds = []string{"requirements", "tech-discovery", "design", "spec", "test-plan"}
-
 // existingDocs is the repo-relative path of every job doc that exists.
 func (r *run) existingDocs() []string {
 	var docs []string
-	for _, k := range docKinds {
+	for _, k := range job.DocKinds {
 		p := r.paths.Doc(k)
 		if _, err := os.Stat(p); err != nil {
 			continue

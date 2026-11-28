@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 	"github.com/marco-souza/nixos/stow/factory/internal/deps"
 	"github.com/marco-souza/nixos/stow/factory/internal/git"
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
+	"github.com/marco-souza/nixos/stow/factory/internal/machine"
 	"github.com/marco-souza/nixos/stow/factory/internal/proc"
 	"github.com/marco-souza/nixos/stow/factory/internal/testkit"
 )
@@ -171,5 +173,71 @@ func TestDecisionFencesTheFullReason(t *testing.T) {
 	got := r.decision(j)
 	if !strings.Contains(got, "```text\n"+j.Reason+"\n```") {
 		t.Fatalf("decision = %q", got)
+	}
+}
+
+func TestGrillTurnErrors(t *testing.T) {
+	jobWith := func(t *testing.T, repo, body string) {
+		t.Helper()
+		p := job.NewPaths(repo, "j1")
+		if err := os.MkdirAll(p.JobDir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.JobFile, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, repo string)
+		want  string
+		isCmd bool
+	}{
+		{"no job.json", func(*testing.T, string) {}, "no job j1 (see: factory status)", true},
+		{"bad config", func(t *testing.T, repo string) {
+			jobWith(t, repo, `{"version":3}`)
+			if err := os.WriteFile(filepath.Join(repo, ".factory.json"), []byte(`{"nope":1}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, `"nope"`, false},
+		{"bad job version", func(t *testing.T, repo string) { jobWith(t, repo, `{"version":2}`) }, "not a factory v", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			repo := t.TempDir()
+			c.setup(t, repo)
+			_, err := GrillTurn(context.Background(), repo, "j1", deps.Deps{Now: time.Now, Log: func(string) {}}, nil)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, c.want)
+			}
+			if isCommandError(err) != c.isCmd {
+				t.Errorf("command error = %v, want %v (%v)", isCommandError(err), c.isCmd, err)
+			}
+			if !c.isCmd && strings.Contains(err.Error(), "no job") {
+				t.Errorf("err = %v, must not say no job", err)
+			}
+		})
+	}
+}
+
+func isCommandError(err error) bool {
+	var ce *machine.CommandError
+	return errors.As(err, &ce)
+}
+
+func TestStopLogsFullReason(t *testing.T) {
+	var logged []string
+	r := newTestRun(t, &fakeRunner{})
+	r.deps.Notify = func(context.Context, string, string) {}
+	r.deps.Log = func(l string) { logged = append(logged, l) }
+	reason := "git push failed (exit 1): boom\n\ntail line 1\ntail line 2"
+	r.job.Stage, r.job.WaitingFor, r.job.Reason = job.StageNeedsHuman, job.WaitFailure, reason
+	r.stop(context.Background(), false)
+	if all := strings.Join(logged, "\n"); !strings.Contains(all, "j1: "+reason) {
+		t.Errorf("driver log lacks the full reason:\n%s", all)
+	}
+	act := detail(machine.Outcome{Kind: machine.OutcomeFailed, Reason: reason}, r.snapshot())
+	if strings.Contains(act, "tail line") || !strings.Contains(act, "git push failed") {
+		t.Errorf("activity detail = %q, want the summary line only", act)
 	}
 }

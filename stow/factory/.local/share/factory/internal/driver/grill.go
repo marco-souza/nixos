@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,8 +32,11 @@ type GrillResult struct {
 // the driver unless the job then waits on the human.
 func GrillTurn(ctx context.Context, repo, id string, d deps.Deps, answer *string) (GrillResult, error) {
 	r, err := newRun(repo, id, d)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return GrillResult{}, &machine.CommandError{Msg: fmt.Sprintf("no job %s (see: factory status)", id)}
+	}
+	if err != nil {
+		return GrillResult{}, err
 	}
 	release, err := job.Acquire(r.paths.JobDir, os.Getpid())
 	if err != nil {

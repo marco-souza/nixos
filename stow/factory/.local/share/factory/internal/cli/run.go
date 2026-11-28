@@ -7,6 +7,7 @@ import (
 
 	"github.com/marco-souza/nixos/stow/factory/internal/app"
 	"github.com/marco-souza/nixos/stow/factory/internal/driver"
+	"github.com/marco-souza/nixos/stow/factory/internal/ui"
 )
 
 func newRunCmd() *cobra.Command {
@@ -31,7 +32,7 @@ func newRunCmd() *cobra.Command {
 			if err != nil {
 				if isCommandError(err) && out.Job.ID != "" {
 					// A refused retry: say why, then what to type.
-					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), paint(cmd.ErrOrStderr(), "31", "factory: "+err.Error()))
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), ui.PaintTo(cmd.ErrOrStderr(), ui.Red, "factory: "+err.Error()))
 					printNext(cmd, out.Job)
 					return ErrReported
 				}

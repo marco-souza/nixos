@@ -2,6 +2,7 @@ package tail
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
@@ -62,7 +63,7 @@ func TestClaudeStream(t *testing.T) {
 
 func TestClaudeResultFailures(t *testing.T) {
 	plain(t)
-	f := NewFormatter(config.Claude, 80)
+	f := NewFormatter(config.Claude, 80, io.Discard)
 	for in, want := range map[string]string{
 		`{"type":"result","subtype":"error_max_turns"}`:                      "✗ failed: error_max_turns",
 		`{"type":"result","subtype":"success","is_error":true,"result":"x"}`: "✗ failed: x",
@@ -94,7 +95,7 @@ func TestRunKeepsUnterminatedLastLine(t *testing.T) {
 
 func TestFormatterStripsControls(t *testing.T) {
 	plain(t)
-	got, _ := NewFormatter(config.Claude, 80)("evil\x1b[2Jtext\r")
+	got, _ := NewFormatter(config.Claude, 80, io.Discard)("evil\x1b[2Jtext\r")
 	if got != "evil[2Jtext" {
 		t.Errorf("got %q", got)
 	}
@@ -133,26 +134,42 @@ func TestLastTool(t *testing.T) {
 
 func TestUseColor(t *testing.T) {
 	cases := []struct {
-		name, force, noColor string
-		want                 bool
+		name, force string
+		noColorSet  bool
+		terminal    bool
+		want        bool
 	}{
-		{"force wins over NO_COLOR", "1", "1", true},
-		{"force 0 is off", "0", "1", false},
-		{"NO_COLOR is off", "", "1", false},
+		{"terminal, no variable", "", false, true, true},
+		{"terminal, NO_COLOR", "", true, true, false},
+		{"terminal, empty NO_COLOR", "", true, true, false},
+		{"no terminal", "", false, false, false},
+		{"force on a non-terminal", "1", false, false, true},
+		{"force wins over NO_COLOR", "1", true, false, true},
+		{"force 0 on a terminal", "0", false, true, true},
+		{"force 0 elsewhere", "0", false, false, false},
+		{"force 0 with NO_COLOR", "0", true, true, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("FORCE_COLOR", c.force)
-			t.Setenv("NO_COLOR", c.noColor)
-			if got := UseColor(); got != c.want {
+			if got := colorRule(c.force, c.noColorSet, c.terminal); got != c.want {
 				t.Errorf("got %v, want %v", got, c.want)
 			}
 		})
 	}
-	t.Setenv("FORCE_COLOR", "1")
-	if got := Paint(Red, "x"); got != "\x1b[31mx\x1b[0m" {
-		t.Errorf("paint: %q", got)
-	}
+	t.Run("a writer that is not a file", func(t *testing.T) {
+		t.Setenv("FORCE_COLOR", "")
+		t.Setenv("NO_COLOR", "")
+		if UseColor(io.Discard) {
+			t.Error("color on a non-terminal")
+		}
+		t.Setenv("FORCE_COLOR", "1")
+		if !UseColor(io.Discard) {
+			t.Error("FORCE_COLOR=1 gave no color")
+		}
+		if got := paint(true, Red, "x"); got != "\x1b[31mx\x1b[0m" {
+			t.Errorf("paint: %q", got)
+		}
+	})
 }
 
 func TestFormatDuration(t *testing.T) {

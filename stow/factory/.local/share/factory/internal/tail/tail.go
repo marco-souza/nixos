@@ -21,17 +21,28 @@ import (
 
 const esc = "\x1b["
 
-// UseColor is true on a TTY without NO_COLOR; FORCE_COLOR turns it on
-// regardless.
-func UseColor() bool {
-	if f := os.Getenv("FORCE_COLOR"); f != "" && f != "0" {
+// IsTerminal is true when f is a terminal. It is the module's one terminal
+// check.
+func IsTerminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// UseColor is true when output to w should be colored: see colorRule.
+func UseColor(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	_, noColor := os.LookupEnv("NO_COLOR")
+	return colorRule(os.Getenv("FORCE_COLOR"), noColor, ok && IsTerminal(f))
+}
+
+// colorRule is the one color rule: a FORCE_COLOR other than empty or 0 turns
+// color on; otherwise any NO_COLOR, even empty, turns it off; otherwise the
+// writer must be a terminal.
+func colorRule(force string, noColorSet, terminal bool) bool {
+	if force != "" && force != "0" {
 		return true
 	}
-	if _, ok := os.LookupEnv("NO_COLOR"); ok {
-		return false
-	}
-	fi, err := os.Stdout.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	return !noColorSet && terminal
 }
 
 // Style is a color the formatter uses.
@@ -44,9 +55,9 @@ const (
 	Green Style = "32"
 )
 
-// Paint wraps text in style's ANSI code when UseColor allows it.
-func Paint(style Style, text string) string {
-	if !UseColor() {
+// paint wraps text in style's ANSI code when color is on.
+func paint(color bool, style Style, text string) string {
+	if !color {
 		return text
 	}
 	return esc + string(style) + "m" + text + esc + "0m"
@@ -150,7 +161,7 @@ func str(v any) string {
 	return fmt.Sprint(v)
 }
 
-func toolLine(name string, input any, width int) string {
+func toolLine(color bool, name string, input any, width int) string {
 	arg := firstArg(input)
 	head := "▸ " + clean(name)
 	room := width - utf8.RuneCountInString(head) - 2
@@ -158,11 +169,11 @@ func toolLine(name string, input any, width int) string {
 	if arg != "" {
 		shown = "  " + truncate(arg, max(1, room))
 	}
-	return Paint(Dim, head) + shown
+	return paint(color, Dim, head) + shown
 }
 
-func errorLine(tool string, body any, width int) string {
-	return Paint(Red, truncate("✗ "+clean(tool)+": "+firstLine(clean(blockText(body))), width))
+func errorLine(color bool, tool string, body any, width int) string {
+	return paint(color, Red, truncate("✗ "+clean(tool)+": "+firstLine(clean(blockText(body))), width))
 }
 
 // blockText is a tool result's text: a string, or an array of text blocks.
@@ -188,7 +199,7 @@ func blocks(ev map[string]any) ([]any, bool) {
 	return b, ok
 }
 
-func claudeEvent(ev map[string]any, width int, toolNames map[string]string) string {
+func claudeEvent(color bool, ev map[string]any, width int, toolNames map[string]string) string {
 	switch ev["type"] {
 	case "assistant":
 		content, ok := blocks(ev)
@@ -207,7 +218,7 @@ func claudeEvent(ev map[string]any, width int, toolNames map[string]string) stri
 				if id, ok := block["id"].(string); ok {
 					toolNames[id] = str(block["name"])
 				}
-				parts = append(parts, toolLine(str(block["name"]), block["input"], width))
+				parts = append(parts, toolLine(color, str(block["name"]), block["input"], width))
 			}
 		}
 		return strings.Join(parts, "\n")
@@ -228,7 +239,7 @@ func claudeEvent(ev map[string]any, width int, toolNames map[string]string) stri
 				if !ok {
 					name = "tool"
 				}
-				parts = append(parts, errorLine(name, block["content"], width))
+				parts = append(parts, errorLine(color, name, block["content"], width))
 			}
 			delete(toolNames, id)
 		}
@@ -245,7 +256,7 @@ func claudeEvent(ev map[string]any, width int, toolNames map[string]string) stri
 			} else {
 				why = str(subtype)
 			}
-			return Paint(Red, "✗ failed: "+why)
+			return paint(color, Red, "✗ failed: "+why)
 		}
 		line := "✓ done"
 		if d, ok := ev["duration_ms"].(float64); ok {
@@ -254,12 +265,12 @@ func claudeEvent(ev map[string]any, width int, toolNames map[string]string) stri
 		if c, ok := ev["total_cost_usd"].(float64); ok {
 			line += fmt.Sprintf(" · $%.2f", c)
 		}
-		return Paint(Green, line)
+		return paint(color, Green, line)
 	}
 	return ""
 }
 
-func piEvent(ev map[string]any, width int) string {
+func piEvent(color bool, ev map[string]any, width int) string {
 	switch ev["type"] {
 	case "message_end":
 		msg, _ := ev["message"].(map[string]any)
@@ -276,11 +287,11 @@ func piEvent(ev map[string]any, width int) string {
 		}
 		return strings.Join(texts, "\n")
 	case "tool_execution_start":
-		return toolLine(str(ev["toolName"]), ev["args"], width)
+		return toolLine(color, str(ev["toolName"]), ev["args"], width)
 	case "tool_execution_end":
 		if ev["isError"] == true {
 			res, _ := ev["result"].(map[string]any)
-			return errorLine(str(ev["toolName"]), res["content"], width)
+			return errorLine(color, str(ev["toolName"]), res["content"], width)
 		}
 	case "auto_retry_end":
 		if ev["success"] == false {
@@ -288,13 +299,13 @@ func piEvent(ev map[string]any, width int) string {
 			if ev["finalError"] != nil {
 				e = str(ev["finalError"])
 			}
-			return Paint(Red, "✗ failed: "+clean(e))
+			return paint(color, Red, "✗ failed: "+clean(e))
 		}
 	case "agent_settled":
 		if ev["aborted"] == true {
-			return Paint(Red, "✗ failed: aborted")
+			return paint(color, Red, "✗ failed: aborted")
 		}
-		return Paint(Green, "✓ done")
+		return paint(color, Green, "✓ done")
 	}
 	return ""
 }
@@ -333,11 +344,12 @@ func LastTool(log string, format config.Harness, width int) string {
 	return ""
 }
 
-// NewFormatter returns a formatter for one stream. It keeps the tool_use id
-// to name map, so a later is_error tool_result can say which tool failed.
-// The bool is false when the line shows nothing.
-func NewFormatter(format config.Harness, width int) func(line string) (string, bool) {
+// NewFormatter returns a formatter for one stream printed to w. It keeps the
+// tool_use id to name map, so a later is_error tool_result can say which tool
+// failed. The bool is false when the line shows nothing.
+func NewFormatter(format config.Harness, width int, w io.Writer) func(line string) (string, bool) {
 	toolNames := map[string]string{}
+	color := UseColor(w)
 	return func(line string) (string, bool) {
 		if strings.TrimSpace(line) == "" {
 			return "", false
@@ -352,9 +364,9 @@ func NewFormatter(format config.Harness, width int) func(line string) (string, b
 		}
 		var out string
 		if format == config.Claude {
-			out = claudeEvent(m, width, toolNames)
+			out = claudeEvent(color, m, width, toolNames)
 		} else {
-			out = piEvent(m, width)
+			out = piEvent(color, m, width)
 		}
 		return out, out != ""
 	}
@@ -370,7 +382,7 @@ func Width() int {
 
 // Run copies in to out, one formatted event per line.
 func Run(in io.Reader, out io.Writer, format config.Harness, width int) error {
-	fmtLine := NewFormatter(format, width)
+	fmtLine := NewFormatter(format, width, out)
 	r := bufio.NewReader(in)
 	for {
 		line, err := r.ReadString('\n')

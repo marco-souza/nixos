@@ -1,8 +1,9 @@
 package cli
 
 import (
-	"errors"
+	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -21,8 +22,8 @@ func newTailCmd() *cobra.Command {
 		Args:   cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			h := config.Harness(format)
-			if h != config.Claude && h != config.Pi {
-				return errors.New("usage: factory tail --format claude|pi")
+			if !h.Valid() {
+				return fmt.Errorf("usage: factory tail --format %s", strings.ReplaceAll(config.JoinNames(config.Harnesses), ", ", "|"))
 			}
 			return tail.Run(os.Stdin, cmd.OutOrStdout(), h, tail.Width())
 		},

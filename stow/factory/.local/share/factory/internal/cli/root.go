@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/marco-souza/nixos/stow/factory/internal/ui"
 )
 
 // ErrReported means the error was already printed: exit 1 without printing.
@@ -20,7 +21,7 @@ func Execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	root.SetArgs(args)
 	if err := root.ExecuteContext(ctx); err != nil {
 		if !errors.Is(err, ErrReported) {
-			_, _ = fmt.Fprintln(stderr, paint(stderr, "31", "factory: "+err.Error()))
+			_, _ = fmt.Fprintln(stderr, ui.PaintTo(stderr, ui.Red, "factory: "+err.Error()))
 		}
 		return 1
 	}
@@ -44,27 +45,4 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 		newUnblockCmd(), newRunCmd(), newDiscardCmd(), newDashboardCmd(), newTailCmd(),
 	)
 	return root
-}
-
-// paint wraps s in an ANSI color, unless NO_COLOR is set or w is not a terminal.
-func paint(w io.Writer, code, s string) string {
-	if !useColor(w) {
-		return s
-	}
-	return "\x1b[" + code + "m" + s + "\x1b[0m"
-}
-
-func useColor(w io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
-	if os.Getenv("FORCE_COLOR") != "" {
-		return true
-	}
-	f, ok := w.(*os.File)
-	if !ok {
-		return false
-	}
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }

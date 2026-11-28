@@ -70,5 +70,8 @@ func (p Paths) Decision(k int) string {
 	return filepath.Join(p.JobDir, fmt.Sprintf("decision-%d.md", k))
 }
 
+// DocKinds are the job's docs, in the order the Docs line lists them.
+var DocKinds = []string{"requirements", "tech-discovery", "design", "spec", "test-plan"}
+
 // Doc is the job's doc of the given kind, such as "requirements".
 func (p Paths) Doc(kind string) string { return filepath.Join(p.DocsDir, kind+".md") }

@@ -84,7 +84,7 @@ var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
 // FormatLog is the lines an agent log shows, through one formatter of its own
 // and with ANSI escapes stripped.
 func FormatLog(text string, width int) []string {
-	format := tail.NewFormatter(detectFormat(text), width)
+	format := tail.NewFormatter(detectFormat(text), width, io.Discard)
 	var out []string
 	for line := range strings.SplitSeq(text, "\n") {
 		if f, ok := format(strings.TrimSuffix(line, "\r")); ok {
@@ -114,7 +114,7 @@ func Logs(ctx context.Context, repo, id, role string, follow bool, out io.Writer
 		return err
 	}
 	text := string(bytes)
-	fmtLine := tail.NewFormatter(detectFormat(text), tail.Width())
+	fmtLine := tail.NewFormatter(detectFormat(text), tail.Width(), out)
 	emit := func(line string) {
 		if s, ok := fmtLine(strings.TrimSuffix(line, "\r")); ok {
 			_, _ = fmt.Fprintln(out, s)
