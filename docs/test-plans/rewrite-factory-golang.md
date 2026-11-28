@@ -1,0 +1,823 @@
+# Test plan: Rewrite the factory CLI in Go
+
+> Request: rebuild the factory cli into golang, with best practices and using the latest go version (already installed)
+>
+> Install lefthook, formating and linting tools, use mise to manage dependencies
+
+## Validators
+Validators: e2e, user
+
+- `e2e` runs every criterion a command checks (the Go suites, the toolchain,
+  the docs greps), the one real job with real `claude` (criterion 24), and
+  the dashboard checks that need the browser tool's numbers: the network
+  list, computed styles, bounding boxes, stubbed `Notification` and
+  `confirm`, a forced `navigator.platform`. Start C1 first. After its grill
+  answers, its job runs in the background (it took 10 minutes at trip 1),
+  so run the other cases while it does.
+- `user` plays Marco, the factory's only user, on the demo dashboard. The
+  look, the "Needs you" flow, the drawer, the actions, focus and the
+  keyboard all changed in this rebuild. A user sees them, and the build
+  judge's last three findings were all things a user hits.
+- `load` and `capacity` are not enabled. The dashboard is a local tool with
+  one user, so neither applies.
+
+## Cases
+
+Paths: "module folder" is `stow/factory/.local/share/factory` in the
+worktree. Commands run there unless a step says "worktree root". Use
+`-count=1`, so no `go test` result comes from the cache. C10 to C13 may cut
+their evidence from one run of C9's suite, narrowed to the named tests.
+
+The demo is used by the dashboard cases (C17 to C20, C22 to C25, C27 to
+C29). Each validator serves its own demo, built from HEAD, on Target's
+port. In the module folder, run
+`D="$(mktemp -d)/demo" && go run ./internal/testkit/demo -dir "$D" -port <Target's port>`
+in the background, and wait for it to print the URL. Don't use
+`mise run demo`: its port, 8000, is Marco's own dashboard. Never test a
+server you didn't start. A stale demo from an earlier trip
+(`127.0.0.1:5114`) is still running and lacks the fixes. If Target's port is
+taken, the dashboard cases are blocked. To check the page is current: right
+after load, `document.title` is `(5) Software Factory – demo`. Job ids are
+`<yymmdd>-<slug>`, and the cases name jobs by slug:
+
+- `onboarding-checklist`: grill, no PR
+- `rate-limit`: review, PR #42
+- `signup-schema`: escalation, PR #45
+- `csv-export`: failure, no PR, docs `spec` and `test-plan` missing, logs
+  `planner-1` and `planner-2`
+- `search-filters`: env, PR #47
+- `order-history`: running review, with chips
+- `promo-codes`: running validation, with chips
+- `dark-mode` and `gift-cards`: running discovery
+- `sitemap`: finalize
+- `password-reset` and `image-cdn`: done
+- `graphql-cart`: discarded
+
+A job's files are in `$D/.factory/jobs/<id>/`. Write a file to a temp name
+first, then `mv` it into place. To "touch" a job, set its `updatedAt` with
+`jq --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.updatedAt = $t' job.json > job.json.tmp && mv job.json.tmp job.json`.
+Actions change the seed. A case that says "fresh seed" restarts the demo
+with a new `-dir`. Stop the demo when you're done.
+
+### C1: A real job runs end to end with the Go binary and real claude
+- Criterion: 24
+- Validator: e2e
+- Data: a new scratch folder `S=$(mktemp -d)` holding the binary, fakegh, a
+  bare `origin.git` and a repo. Real `claude`, which is signed in. The real
+  `gh` never runs. Nothing goes to GitHub or into this repo. Remove nothing
+  until the report is written.
+- Steps:
+  1. In the module folder:
+     `S=$(mktemp -d) && FACTORY_BIN_DIR="$S/bin" mise run install && go build -o "$S/bin/gh" ./internal/testkit/fakegh`.
+  2. `export PATH="$S/bin:$PATH" FAKE_GH_DIR="$S/gh"`. Then
+     `command -v gh factory` must print `$S/bin/gh` and `$S/bin/factory`.
+     Stop the case if either is something else.
+  3. `git init -q --bare -b main "$S/origin.git" && git init -q -b main "$S/repo"`.
+     In `$S/repo`, write two files:
+     - `AGENTS.md`, saying shell scripts are validated with `bash -n <file>`
+       and there is no dev server;
+     - `.factory.json`:
+       `{"validators":["e2e"],"maxTrips":1,"models":{"claude":{"high":"sonnet"}}}`.
+
+     Then
+     `git -C "$S/repo" add -A && git -C "$S/repo" commit -qm init && git -C "$S/repo" remote add origin "$S/origin.git" && git -C "$S/repo" push -q -u origin main`.
+  4. `factory new --repo "$S/repo" -- "add a hello.sh script that prints hello"`.
+     Note the job id it prints, and the first grill question.
+  5. Answer each question as Marco with
+     `factory answer <id> --repo "$S/repo" -- "<answer>"`: he wants exactly
+     that script, deliverable `pr`, and access to `bash` only. Stop when the
+     grill ends and the driver starts in the background.
+  6. Run the other e2e cases. Every few minutes, run
+     `factory status <id> --repo "$S/repo"`. At human review, run
+     `factory approve <id> --repo "$S/repo"`. At a cap or env stop, do what
+     the status hint says (`approve` or `run`). Stop at `done`, or 20
+     minutes after step 4.
+  7. Record the following, each command followed by its output:
+     - `factory status <id> --repo "$S/repo"`;
+     - `grep -E '"pr","(create","--draft|ready)"' "$S/gh/calls.jsonl"`;
+     - `git ls-remote "$S/origin.git"`;
+     - `git -C "$S/repo" fetch -q && git -C "$S/repo" ls-tree -r --name-only origin/<job branch>`,
+       where the job branch comes from `factory status <id> --json`;
+     - `ls "$S/repo/.factory/jobs/<id>/docs"`;
+     - `cat "$S/repo/.factory/jobs/<id>/activity.log"`.
+- Expected:
+  - `factory status` shows `done`.
+  - `calls.jsonl` has one `pr create --draft` and one `pr ready`.
+  - The origin has the job branch and `refs/heads/factory-proof/<id>`.
+  - The branch's tree has no path under `docs/`.
+  - The docs folder lists `design.md`, `requirements.md`, `spec.md`,
+    `tech-discovery.md` and `test-plan.md`.
+  - In the activity log, `opened draft PR` comes after the first builder's
+    line.
+
+### C2: The branch contains main at f7fb2cf
+- Criterion: 1
+- Validator: e2e
+- Data: none
+- Steps:
+  1. At the worktree root:
+     `git fetch -q origin && git merge-base --is-ancestor f7fb2cf HEAD && echo contains; git log --oneline -3 HEAD`.
+- Expected: prints `contains`, then the last three commits.
+
+### C3: The Go module is 1.27.4, tidy, with only cobra and goldmark
+- Criterion: 2
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go list -m -f '{{.GoVersion}}' && go list -m -f '{{if not .Indirect}}{{.Path}}{{end}}' all | grep . && go mod tidy -diff && go build ./... && echo built`.
+- Expected: the output is these lines and nothing else, then exit 0:
+  - `1.27.4`
+  - `github.com/marco-souza/nixos/stow/factory`
+  - `github.com/spf13/cobra`
+  - `github.com/yuin/goldmark`
+  - `built`
+
+### C4: Config is deep-merged, then strictly decoded
+- Criterion: 3
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestLoad ./internal/config/`.
+- Expected: `ok`. The subtests cover each case of criterion 3:
+  - no file;
+  - a partial `models`;
+  - a partial `timeoutsMin` and `hooks`;
+  - `validators` replaced;
+  - `"base": null`;
+  - `docs`, `docsCommitType` and `roles.<name>.harness` failing with the
+    file path in the message;
+  - an unknown validator, a bad `defaultHarness` and a non-object file.
+
+  If a case has no subtest, name it.
+
+### C5: The state machine is ported case for case
+- Criterion: 4
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v ./internal/machine/`.
+  2. `git show f7fb2cf:stow/factory/.local/share/factory/src/__tests__/machine.test.ts | grep -nE "^\s*test(\.each)?\("`.
+  3. Match each reference title from step 2 to a Go test or table row in
+     step 1's output. Go writes spaces as `_`.
+  4. `grep -n 'Clone()' internal/machine/machine_test.go`.
+- Expected:
+  - `ok`.
+  - Step 2 lists 53 calls, and each one has a Go test or table row named
+    after it. List any without one.
+  - Both "never mutates its input" tests compare against a `Clone()` taken
+    before the call.
+
+### C6: Browser roles get Playwright on both harnesses, other roles get none
+- Criterion: 5
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestCommand ./internal/harness/`.
+- Expected: `ok`, with `TestCommandClaude`, `TestCommandNoModel`,
+  `TestCommandClaudeBrowser`, `TestCommandPi`, `TestCommandPiBrowser` and
+  `TestCommandResetsLooseMode` passing.
+
+### C7: Agents are detached, killable and reaped, and notifications use the OS tool
+- Criterion: 6
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v ./internal/proc/`.
+- Expected: `ok`, with these passing:
+  - `TestAgentRunsInBackgroundAndKillTakesItsTree`;
+  - `TestQuickAgentLeavesExitCode`;
+  - `TestExitError`, with the 25-line output keeping the last 20 lines;
+  - `TestNotify`.
+
+### C8: Tests that run git never touch the real repo
+- Criterion: 7
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run 'TestTempRepo|TestGitEnvCleared' ./internal/testkit/`.
+  2. At the worktree root, run `git status --short && git log --oneline -1`.
+- Expected: step 1 prints `ok`, with both tests passing. Step 2 shows the
+  same clean tree and HEAD as before step 1.
+
+### C9: The end-to-end suite ports every reference case
+- Criterion: 8
+- Validator: e2e
+- Data: none. The suite builds its own temp repos and fakes.
+- Steps:
+  1. `go test -race -count=1 -v ./internal/e2e/`.
+- Expected: `ok`, and each of the 12 reference tests passes under its name:
+  - `TestE2E`:
+    - `happy path: new → human-review → approve → done`;
+    - `build-judge CHANGES twice then APPROVE`;
+    - `validation ENV once then PASS`;
+    - `feedback on done`;
+    - `without commandFor a run fails fast and no real agent starts`.
+  - `TestPerJobBaseDeliverableAccessUnblockArchive`: its four subtests (the
+    stacked job, the report job, the missing access, and discard).
+  - `TestTheGrill`: its three subtests, ending with "an answer with no
+    pending question, or outside the grill, is refused".
+
+  `TestE2E/NoCommits…`, `TestHarnessIsChosenPerJob` and `TestFailureTail`
+  pass too.
+
+### C10: The harness is chosen per job
+- Criterion: 9
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run Harness ./internal/e2e/`.
+- Expected: `ok`. `TestHarnessIsChosenPerJob` passes its three subtests:
+  - pi for every agent, browser roles included;
+  - no flag gives claude;
+  - an unknown harness fails before any folder, branch or worktree exists.
+
+### C11: Job docs never leave the job folder
+- Criterion: 10
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run 'TestE2E/happy' ./internal/e2e/`.
+  2. Read the happy-path test in `internal/e2e/e2e_test.go`
+     (`t.Run("happy path…`). Give the line of each assertion criterion 10
+     lists.
+- Expected: `ok`. The test asserts all five:
+  - the five docs are in `<jobDir>/docs/`;
+  - origin's branch has no `docs/` file and no `docs: … for <id>` commit;
+  - `factory-proof/<id>` holds only proof files;
+  - the PR body's `Docs:` line has code-span paths and no `](`;
+  - task prompts' `Docs:` lines hold absolute `<jobDir>/docs/` paths.
+
+### C12: The proof ref is pushed with --no-verify
+- Criterion: 11
+- Validator: e2e
+- Data: none
+- Steps:
+  1. Step 1's output from C11.
+  2. `grep -n 'no-verify' internal/driver/*.go`.
+  3. `grep -n 'factory-proof' internal/e2e/e2e_test.go`.
+- Expected:
+  - The happy path passes and ends `done`.
+  - `--no-verify` appears only in the proof push.
+  - The test repo's `pre-push` hook rejects `refs/heads/factory-proof/*`.
+
+### C13: The draft PR opens at the first build push
+- Criterion: 12
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run 'TestE2E/(happy|NoCommits)' ./internal/e2e/`.
+- Expected: `ok`, and both subtests pass. The happy path asserts that
+  `opened draft PR` comes after the first builder's line, and that there is
+  exactly one `pr create`. The no-commit test asserts the reason
+  `build made no commits ahead of <base>: nothing to open a PR for` and no
+  `pr create`.
+
+### C14: A failure's reason keeps the output's tail
+- Criterion: 13
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestFailureTail ./internal/e2e/`.
+  2. `go test -race -count=1 -v -run Headline ./internal/ui/`.
+- Expected: both print `ok`, with `TestFailureTail`, `TestHeadline` and
+  `TestRenderStatusHeadlines` passing.
+
+### C15: The dashboard serves on localhost behind its guards
+- Criterion: 14
+- Validator: e2e
+- Data: a scratch git repo,
+  `r=$(mktemp -d) && git -C "$r" init -q && git -C "$r" commit -q --allow-empty -m init`.
+  A binary in a temp folder, `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install`.
+- Steps:
+  1. `go test -race -count=1 -v ./internal/dashboard/`.
+  2. Start `"$d/factory" dashboard --repo "$r" --port 0` in the background,
+     and note the URL it prints.
+  3. `curl -sI http://localhost:<port>/`.
+  4. `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: evil.example' http://localhost:<port>/`.
+  5. Stop the server.
+- Expected:
+  - Step 1: `ok`. All 14 tests pass, among them `TestHostGuard`,
+    `TestPostGuards`, `TestDocPathsStayInTheJobFolder`,
+    `TestMarkdownIsSafe`, `TestActionsRefuseWhileADriverRuns`,
+    `TestEveryResponseCarriesTheSecurityHeaders` and
+    `TestPageConfiguresHTMXForTheCSP`.
+  - Step 2 prints `http://localhost:<port>`.
+  - Step 3 shows `Content-Security-Policy: default-src 'self'; img-src 'self' data:`
+    and `Cache-Control: no-store`.
+  - Step 4 prints `403`.
+
+### C16: Chip and title tests pass, and no hand-made chip style is left
+- Criterion: 15
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run 'TestBoardChips|TestPageTitleCount' ./internal/dashboard/`.
+  2. `grep -n '\.chip' internal/dashboard/web/app.css; echo "exit $?"`.
+- Expected: step 1 prints `ok`, with both tests passing. Step 2 prints only
+  `exit 1`.
+
+### C17: The tab title counts from the first load, and chips are daisyUI badges
+- Criterion: 15
+- Validator: e2e
+- Data: the demo, fresh seed.
+- Steps:
+  1. Open `/`. Within a second of the load, before any poll, read
+     `document.title`.
+  2. Read the class, `title` and text of each chip, and their order, on:
+     - the `order-history` card;
+     - the `promo-codes` card;
+     - the `signup-schema` ticket.
+  3. Measure the height of one chip and of another badge on the same card.
+     Take a screenshot of the `order-history` and `promo-codes` cards.
+  4. Turn on "Show discarded". Count the chips on the `password-reset`,
+     `image-cdn` and `graphql-cart` cards, and run
+     `document.querySelectorAll('.chip').length`.
+  5. Click Approve on the `rate-limit` ticket. Wait for the board to update,
+     then reload, and read `document.title` within a second of the load.
+- Expected:
+  - Step 1: `(5) Software Factory – demo`.
+  - `order-history` has a `review` row, in this order:
+    - `prod ✓` and `sec ✓`: `badge badge-sm badge-soft badge-success`;
+    - `code ✗`: `badge badge-sm badge-soft badge-warning`;
+    - `ux …` and `ui …`: `badge badge-sm badge-dash`.
+
+    It has no judge chip.
+  - `promo-codes` has only a `validation` row: `e2e ✓` (soft success), then
+    `user …` (dash).
+  - The `signup-schema` ticket's review row ends with
+    `badge badge-sm badge-soft badge-error font-bold`, `judge !`.
+  - Every chip's `title` is `<name>: <verdict>`.
+  - A chip is the same height as the card's other badges.
+  - The done and discarded cards show no chips, and `.chip` matches 0
+    elements.
+  - Step 5: `(4) Software Factory – demo`.
+
+### C18: The picked file is revealed in the drawer's strip at phone width
+- Criterion: 15
+- Validator: e2e
+- Data: the demo, with `signup-schema`, `search-filters` and `csv-export`
+  still waiting (fresh seed if unsure).
+- Steps:
+  1. Resize the page to 390×844, then open `/`.
+  2. Click "Read why" on the `signup-schema` ticket. Don't scroll the strip.
+     Take a screenshot.
+  3. Read three things from `#drawer-list`: its `scrollLeft`, its
+     `getBoundingClientRect()`, and the rect of its
+     `[aria-current="true"]` item.
+  4. Press Esc. Click "Read why" on the `search-filters` ticket, then repeat
+     step 3.
+  5. Press Esc. Click "Open logs" on the `csv-export` ticket, then repeat
+     step 3.
+- Expected:
+  - Step 2: the drawer opens on Trips with `trip-1/build-judge.md` picked.
+  - Steps 4 and 5: the drawer opens on Trips with
+    `trip-1/validation-judge.md` picked, then on Logs with a log picked.
+  - Each time, the pick's `left` ≥ the strip's `left` and the pick's `right`
+    ≤ the strip's `right`: it is inside the strip's visible box, with no
+    scrolling by hand.
+
+### C19: Marco reads the board and "Needs you" at a glance
+- Criterion: 15
+- Validator: user
+- Data: the demo, fresh seed, at 1440×900. The browser's notification
+  permission is left undecided.
+- Steps:
+  1. Open `/`.
+  2. Read the header.
+  3. Read "Needs you": each ticket's id, feature, what it waits for, how
+     long it has waited, and its buttons.
+  4. On the `csv-export` failure ticket, open "details".
+  5. Read the board's columns and cards.
+  6. Turn on "Show discarded", then off.
+  7. With "Show discarded" on and the details open, take a screenshot.
+- Expected:
+  - The header shows `demo`, the counts of running, needs-you (5) and done
+    jobs, a green sync dot, "Notify me" and `?`.
+  - "Needs you" has five tickets, oldest wait first:
+    - grill (`onboarding-checklist`): Discard, plus a hint to answer with
+      `factory answer <id>`;
+    - review (`rate-limit`): Approve, a Feedback box, Open PR, Discard;
+    - escalation (`signup-schema`): the judge's first question inline, then
+      Approve, Feedback, Read why, Open PR, Discard;
+    - env (`search-filters`): Retry, Approve, Read why, Discard;
+    - failure (`csv-export`): the reason's one-line headline, then Retry,
+      Open logs, Discard, and no Open PR.
+  - "details" shows the reason's tail in a block below the headline.
+  - The columns are Discovery, Building, Validation, Deploy and Done. Each
+    card shows the id, the feature, the step with `(k/n)` and an age.
+  - `graphql-cart` shows only while "Show discarded" is on.
+
+### C20: "Read why" and "Open logs" open the drawer, and it keeps working after
+- Criterion: 15
+- Validator: user
+- Data: the demo, with `search-filters`, `signup-schema` and `csv-export`
+  still waiting. Open the browser console before step 1.
+- Steps:
+  1. Click "Read why" on the `search-filters` ticket. Take a screenshot.
+  2. Click the Timeline tab, then click the `dark-mode` card on the board.
+     Take a screenshot after the tab click.
+  3. Press Esc. Click "Read why" on the `signup-schema` ticket, then click
+     the Docs tab.
+  4. Press Esc. Click "Open logs" on the `csv-export` ticket. Take a
+     screenshot.
+  5. Click the Trips tab, then the `order-history` card. Take a screenshot
+     after the tab click.
+  6. Read the console.
+- Expected:
+  - Step 1 opens the drawer on Trips, with `trip-1/validation-judge.md`
+    picked and rendered.
+  - Step 3 opens it on Trips, with `trip-1/build-judge.md` picked.
+  - Step 4 opens it on Logs, with a log picked and its lines shown.
+  - Every tab click shows that tab, and every card click shows that job in
+    the drawer.
+  - The console has no `htmx:targetError` and no other error.
+
+### C21: Poll and control-id tests pass
+- Criterion: 16
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run 'TestPollSig|TestControlIDs' ./internal/dashboard/`.
+  2. Read `TestPollSig` in `internal/dashboard/server_test.go`, and give the
+     line of the clock case.
+- Expected: `ok`, with both tests passing. `TestPollSig` has a case where
+  the clock moves 30 s after a write: the drawer poll gets 204 with an empty
+  body, and the board poll with the old `sig` gets 200.
+
+### C22: Polls that find nothing changed answer 204, even right after a write
+- Criterion: 16
+- Validator: e2e
+- Data: the demo. Uses the `rate-limit` job's `job.json`.
+- Steps:
+  1. Open `/`, and click the `rate-limit` card to open its drawer.
+  2. Record the network requests for 20 s.
+  3. Touch `rate-limit`'s `job.json`: set `updatedAt` to now (see the demo
+     notes above). Note the time.
+  4. Record the network requests for 30 s.
+  5. Press Esc, then record the network requests for 10 s.
+  6. Save the time of the write and the three request lists to the
+     evidence file.
+- Expected:
+  - Step 2: every `/jobs/<id>?…&sig=…` poll answers 204. `/board?sig=…`
+    polls answer 204, except at most one 200 a minute, when a shown age
+    changes.
+  - Step 4: every drawer poll answers 204 with the same `sig`, while the
+    card's age counts up. The board's polls may answer 200.
+  - Step 5: no `/jobs/` request at all.
+
+### C23: The open drawer refreshes its list in place, and Markdown sizes read in order
+- Criterion: 16
+- Validator: e2e
+- Data: the demo. `csv-export` still lacks `docs/spec.md` and
+  `logs/planner-3.log`, and `rate-limit` has its spec. Read the console
+  from step 1.
+- Steps:
+  1. Open the `csv-export` card's drawer. Click the Docs tab, then
+     `requirements`.
+  2. Write `$D/.factory/jobs/<csv-export id>/docs/spec.md` with
+     `# Spec\n\n## Tasks\n\n### T1 Export\n\nStream rows.\n`. Wait 4 s.
+     Take screenshots before and after.
+  3. Click the Logs tab, then `planner-2`. Copy
+     `logs/planner-2.log` to `logs/planner-3.log` in the same job folder,
+     and wait 4 s.
+  4. Press Esc. Open the `rate-limit` drawer, click Docs, then `spec`.
+     Read the computed `font-size` of the rendered doc's body text, `h1`,
+     `h2` and `h3`.
+  5. Click each tab once, then read the console.
+- Expected:
+  - Step 1: Docs lists the five docs. `spec` and `test-plan` read "not
+    yet".
+  - Step 2: without a reload, `spec` turns present. `requirements` stays
+    picked, and the view still shows the requirements.
+  - Step 3: the picker lists the newest log first. The view shows the end
+    of `planner-2`. After the copy, `planner-3` appears at the top, while
+    `planner-2` stays picked and its lines stay in the view.
+  - Step 4: body 14px, `h1` 20px, `h2` 16px, `h3` 14.5px.
+  - Step 5: no CSP error ("Refused to …" or "Content Security Policy").
+
+### C24: Marco moves through the drawer's tabs, by mouse and by keyboard
+- Criterion: 16
+- Validator: user
+- Data: the demo. Uses the `rate-limit`, `dark-mode` and `onboarding-checklist`
+  jobs.
+- Steps:
+  1. Press `j` until the `rate-limit` card is selected, then press Enter.
+  2. Read Timeline.
+  3. Click Docs, then a present doc.
+  4. Click Trips, then a file.
+  5. Click Logs. Take one screenshot per tab.
+  6. With focus on the Logs tab, press → once, then ← twice. Take a
+     screenshot of the focused tab.
+  7. Click the Docs tab, and note where focus is.
+  8. Press Esc, and note where focus is.
+  9. Open the drawer from the `onboarding-checklist` ticket. Touch
+     `dark-mode`'s `job.json` (see the demo notes) and wait 4 s, so the
+     board poll replaces the board. Press Esc. Take a screenshot of the
+     focused element.
+  10. Open `dark-mode`'s drawer, then Docs, then `tech-discovery`.
+- Expected:
+  - Step 1 opens the `rate-limit` drawer.
+  - Timeline lists activity lines with times.
+  - Docs lists the five docs as present or "not yet", and a click renders
+    the doc as Markdown.
+  - Trips lists the trip files, and a click renders one.
+  - Logs shows a picker, newest first, and the view at the end of the log.
+  - → wraps from Logs to Timeline, and ← from Timeline to Logs. After every
+    switch, by key or click, focus is on the active tab.
+  - Step 8: focus returns to the `rate-limit` card. Step 9: it returns to
+    the `onboarding-checklist` ticket, even though the board was replaced.
+  - Step 10: `<img … onerror…>` and the `<script>` block show as text, and
+    the `javascript:` link isn't a working link.
+
+### C25: A poll that changes the drawer keeps focus and scroll, and actions update its header at once
+- Criterion: 16
+- Validator: user
+- Data: the demo. Uses `csv-export` (its `test-plan` missing),
+  `signup-schema` and `rate-limit` still waiting.
+- Steps:
+  1. Open the `csv-export` drawer on Docs. Tab to the `requirements` pick,
+     so it has focus without being opened. Take a screenshot.
+  2. Write `docs/test-plan.md` into that job's folder. Wait 4 s, and take a
+     screenshot.
+  3. Open the `signup-schema` drawer on Timeline. Tab to the header's
+     Approve. Take a screenshot.
+  4. Append a line to that job's `activity.log`: copy its last line and
+     change the text. Wait 4 s, and take a screenshot.
+  5. Resize to 390×844. Open the `rate-limit` drawer on Trips, and scroll
+     the strip sideways to its middle. Take a screenshot.
+  6. Write a `note.md` into that job's `trip-2/` folder. Wait 4 s, and take
+     a screenshot.
+  7. Resize back to 1440×900. In the `signup-schema` drawer, click the
+     header's Approve. Take screenshots before and after.
+  8. In the `rate-limit` drawer, type a note in the header's Feedback box,
+     and send it with ⌘+Enter.
+- Expected:
+  - Step 2: `test-plan` turns present, and focus is still on the
+    `requirements` pick.
+  - Step 4: the new line shows on Timeline, and focus is still on Approve.
+  - Step 6: `note.md` appears in the strip, and the strip stays scrolled
+    where it was.
+  - Steps 7 and 8: the drawer header shows the new stage, with the old
+    actions gone, without waiting for the next poll.
+
+### C26: Discard-confirm test passes, and the drawer root names no job as a card
+- Criterion: 17
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestDiscardConfirm ./internal/dashboard/`.
+  2. `grep -n 'data-job' internal/dashboard/templates/drawer.html; echo "exit $?"`.
+- Expected: step 1 prints `ok`. Step 2 prints only `exit 1`.
+
+### C27: Discard says what is true, and a refused action shows the server's message
+- Criterion: 17
+- Validator: e2e
+- Data: the demo, with `search-filters`, `onboarding-checklist` and
+  `rate-limit` still waiting (C17 approves `rate-limit`, so use a fresh
+  seed after it). A `sleep 300` process gives a live pid. The
+  case removes the lock file and stops that process when it ends.
+- Steps:
+  1. Open `/`. Replace `window.confirm` with a function that records its
+     message and returns `false`.
+  2. Click Discard on the `search-filters` ticket, then on the
+     `onboarding-checklist` ticket. Read the recorded messages.
+  3. Run `sleep 300 & echo $!`, and write that pid to
+     `$D/.factory/jobs/<rate-limit id>/driver.lock`.
+  4. Wait until no toast shows. Click Approve on the `rate-limit` ticket,
+     and take a screenshot.
+  5. Delete `driver.lock`, and kill the `sleep`.
+- Expected:
+  - Step 2 records these two messages, and both jobs stay:
+    - `Discard <search-filters id>? This closes PR #47 and deletes feature/<search-filters id> and its worktree. The job folder stays.`
+    - `Discard <onboarding-checklist id>? This deletes feature/<onboarding-checklist id> and its worktree. The job folder stays.`
+  - Step 4: a toast shows
+    `driver already running for <rate-limit id> (pid <pid>). If it isn't (e.g. after a reboot), delete <path>`,
+    and the ticket stays in "Needs you".
+
+### C28: No false toast or notification, and help names the platform's key
+- Criterion: 17
+- Validator: e2e
+- Data: the demo. An init script stubs `window.Notification`, with
+  `permission` set to `granted` and a counter on the constructor. A second
+  init script, for step 4 only, sets `navigator.platform` to `Linux x86_64`.
+- Steps:
+  1. Open `/` with the `Notification` stub, and wait until no toast shows.
+  2. Open the `onboarding-checklist` drawer, and wait 10 s. Count the
+     toasts that appeared and the `Notification` calls. Take a screenshot.
+  3. Press Esc, then `?`. Read the "Send the feedback" row, and take a
+     screenshot. Press Esc.
+  4. Add the platform script, reload, and press `?`. Read the same row, and
+     take a screenshot. Read the shortcut hint on a feedback box.
+- Expected:
+  - Step 2: 0 toasts and 0 notifications.
+  - Step 3: the row shows `⌘`, and Esc closes the help.
+  - Step 4: the row shows `Ctrl`, and the feedback hint shows `Ctrl` too.
+
+### C29: Marco approves, sends feedback and works by keyboard
+- Criterion: 17
+- Validator: user
+- Data: the demo, fresh seed, at 1440×900.
+- Steps:
+  1. Press `j` and `k` a few times.
+  2. Select the `rate-limit` ticket, and press `f`. Type `jk` into the box.
+  3. Click out of the box. Press `?`, then Esc.
+  4. Take a screenshot of the board. Click Approve on the `rate-limit`
+     ticket, and take a screenshot.
+  5. Type a note in the `signup-schema` ticket's Feedback box. Wait 5 s,
+     then send it with ⌘+Enter.
+  6. Select the `search-filters` ticket, and press `a`.
+  7. Click Discard on the `csv-export` ticket, and cancel the confirm.
+- Expected:
+  - Step 1: the selection moves across tickets and cards, with a visible
+    focus ring.
+  - Step 2: `f` focuses the `rate-limit` Feedback box. The typed `jk` goes
+    into the box and doesn't move the selection.
+  - Step 3: `?` opens the help, and Esc closes it.
+  - Step 4: the ticket leaves "Needs you" without a reload. One toast
+    reads `<rate-limit id>: human-review → finalize`. The title count drops
+    to `(4)`.
+  - Step 5: the note survives the polls, and ⌘+Enter sends it. A toast reads
+    `<signup-schema id>: needs-human → …`.
+  - Step 6: `search-filters` is approved, with its stage-change toast.
+  - Step 7: a confirm asks before anything happens. Cancel leaves
+    `csv-export` in place.
+  - No toast appears that isn't a stage change, a refusal, or a job newly
+    needing Marco.
+
+### C30: No TypeScript or Bun file is left in the factory package
+- Criterion: 18
+- Validator: e2e
+- Data: none
+- Steps:
+  1. At the worktree root:
+     `git ls-files stow/factory | grep -E '\.ts$|(^|/)(package\.json|bun\.lock|tsconfig\.json)$|^stow/factory/\.local/bin/'; echo "exit $?"`.
+  2. `git ls-files stow/factory | head -50`.
+- Expected: step 1 prints only `exit 1`. Step 2 lists Go, Markdown, assets
+  and config files, with no `.ts` file.
+
+### C31: The binary has every command and no attach
+- Criterion: 19
+- Validator: e2e
+- Data: a binary in a temp folder.
+- Steps:
+  1. `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install && "$d/factory" --help`.
+  2. `"$d/factory" new --help`.
+  3. `"$d/factory" attach; echo "exit $?"`.
+- Expected:
+  - Step 1 lists `answer`, `approve`, `dashboard`, `discard`, `feedback`,
+    `logs`, `new`, `run`, `status` and `unblock`.
+  - Step 2 shows `--harness`.
+  - Step 3 prints `factory: unknown command "attach" …` and `exit 1`.
+
+### C32: mise run install builds a static binary, into FACTORY_BIN_DIR only
+- Criterion: 20
+- Validator: e2e
+- Data: a temp folder. `~/.local/bin` is never written.
+- Steps:
+  1. `ls -la ~/.local/bin/factory`.
+  2. `grep -nE '^(go|golangci-lint|lefthook|"github:tailwindlabs/tailwindcss") =' mise.toml`.
+  3. `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install && "$d/factory" --help | head -3`.
+  4. `mise tasks info install`.
+  5. `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o "$d/factory-linux" ./cmd/factory && file "$d/factory-linux"`.
+  6. `ls -la ~/.local/bin/factory`.
+- Expected:
+  - Step 2 shows exact versions: `go = "1.27.4"`, `golangci-lint`,
+    `lefthook` and `"github:tailwindlabs/tailwindcss"`.
+  - Step 3 succeeds and prints the help.
+  - Step 4 shows `${FACTORY_BIN_DIR:-$HOME/.local/bin}`.
+  - Step 5 reports a statically linked ELF 64-bit x86-64 executable.
+  - Steps 1 and 6 print the same line.
+
+### C33: lefthook checks only the module's Go files and installs nothing
+- Criterion: 21
+- Validator: e2e
+- Data: none. Never run `lefthook install`.
+- Steps, at the worktree root:
+  1. `ls "$(git rev-parse --git-common-dir)/hooks"`.
+  2. `lefthook validate`.
+  3. `lefthook dump`.
+  4. `lefthook run pre-commit --all-files --no-auto-install --no-stage-fixed`.
+  5. `lefthook run pre-push --all-files --no-auto-install`.
+  6. `lefthook run pre-commit --file README.md --no-auto-install`.
+  7. `ls "$(git rev-parse --git-common-dir)/hooks" && git status --short`.
+- Expected:
+  - Step 2 passes.
+  - Step 3 shows the `factory fmt` and `factory lint` pre-commit jobs and
+    the `factory test` pre-push job, each with
+    `root: stow/factory/.local/share/factory/` and `glob: "*.go"`.
+  - Step 4 runs both pre-commit jobs, and they pass.
+  - Step 5 runs `factory test`, and it passes.
+  - Step 6 skips every job.
+  - Step 7 lists the same hooks as step 1, and `git status --short` prints
+    nothing.
+
+### C34: Tidy, format, vet, lint and tests are clean
+- Criterion: 22
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `mise run check; echo "exit $?"`.
+  2. `go test -race -count=1 ./...`.
+- Expected:
+  - Step 1 ends `exit 0`:
+    - `go mod tidy -diff`, `golangci-lint fmt --diff` and `go vet ./...`
+      print nothing;
+    - `golangci-lint run ./...` prints `0 issues.`;
+    - every `go test -race` package is `ok`.
+  - Step 2: every package is `ok`.
+
+### C35: Docs, skills and roles change only where the Go CLI needs it
+- Criterion: 23
+- Validator: e2e
+- Data: none
+- Steps:
+  1. At the worktree root, run each of these:
+     - `git diff --stat origin/main...HEAD -- stow/factory/.local/share/factory/roles/`
+     - `grep -n bun AGENTS.md README.md stow/claude/.claude/skills/factory/SKILL.md stow/pi/.pi/agent/skills/factory/SKILL.md`
+     - `grep -n -E 'mise run (check|demo|install)|Blueprint|no-auto-install|localhost|tidy|lefthook' AGENTS.md`
+     - `grep -n -E 'mise run install|--harness pi' stow/claude/.claude/skills/factory/SKILL.md stow/pi/.pi/agent/skills/factory/SKILL.md`
+  2. In the module folder:
+     `grep -n -E 'deps\.Deps|app\.Deps|tidy' README.md`.
+  3. Read the package `README.md`'s section headings.
+- Expected:
+  - The diff lists only `_common.md`, and its `Docs` line says the docs are
+    in the job folder.
+  - `bun` appears only on `task-pipeline` lines.
+  - `AGENTS.md` names:
+    - `mise run check`, `mise run demo`, `localhost`, `lefthook.yml` and
+      `--no-auto-install`;
+    - a `## Blueprint` pointing at the package README;
+    - `lefthook install`, and `mise run install` without
+      `FACTORY_BIN_DIR`, among the commands agents never run;
+    - tidy in the `stow/factory/` validation row.
+  - Both skills say `mise run install` and `--harness pi`.
+  - The README names `deps.Deps` in `internal/deps`, has no `app.Deps`,
+    and names `go mod tidy -diff` on its checks line.
+  - The README covers each of these:
+    - the commands with `--harness`;
+    - the config keys and the merge rule;
+    - the state;
+    - browser roles, with the two pi notes;
+    - install, checks, tests and the demo;
+    - the conventions and the switch-over steps.
+
+### C36: factory answer shows the real cause when a job can't be loaded
+- Criterion: 25
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestGrillTurnErrors ./internal/driver/`.
+- Expected: `ok`. Three cases pass:
+  - no `job.json` gives `no job <id> (see: factory status)`;
+  - the config error holds the file's path and the key, and no `no job`;
+  - `"version": 2` gives the load error, with no `no job`.
+
+### C37: A stopped job writes its full reason to driver.log
+- Criterion: 26
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestStopLogsFullReason ./internal/driver/`.
+- Expected: `ok`.
+
+### C38: Color has one rule
+- Criterion: 27
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `go test -race -count=1 -v -run TestUseColor ./internal/tail/`.
+  2. `grep -rn -E 'func (paint|useColor|isTerminal)\b' internal/cli; echo "exit $?"`.
+  3. `grep -rn ModeCharDevice internal --include='*.go'`.
+  4. `grep -n NO_COLOR internal/tail/tail_test.go`.
+- Expected:
+  - Step 1: `ok`, with rows for:
+    - a terminal and no variable;
+    - `NO_COLOR` set to `1` and to `""` on a terminal;
+    - `FORCE_COLOR=1` on a non-terminal, with and without `NO_COLOR=1`;
+    - `FORCE_COLOR=0` on a terminal and off one.
+  - Step 2 prints only `exit 1`.
+  - Step 3 prints one line, in `internal/tail`.
+  - Step 4 shows the rows setting `NO_COLOR` through a map.
+
+### C39: Each domain list is defined once, and dead code is gone
+- Criterion: 28
+- Validator: e2e
+- Data: none
+- Steps:
+  1. `grep -rn -E '\b(docKinds|lenses|validators|harnesses) *=' internal --include='*.go' | grep -v _test.go; echo "exit $?"`.
+  2. `grep -rn -E '!= config\.(Claude|Pi)' internal --include='*.go'; echo "exit $?"`.
+  3. `go doc ./internal/job DocKinds && go doc ./internal/config Harnesses && go doc ./internal/config Harness.Valid`.
+  4. `grep -rn CommitPaths internal; echo "exit $?"`.
+- Expected:
+  - Steps 1, 2 and 4 each print only `exit 1`.
+  - Step 3 prints three declarations.
+
+## Not covered
+- A browser role on `--harness pi` driving a live browser (requirement 6).
+  This job has no pi access (requirements, Access), so it is checked only by
+  the command lines and the generated extension (C6). The manual check
+  belongs in the PR's "Before merging" note.
+- Running the binary on the NixOS hosts. No Linux host is reachable, so C32
+  cross-compiles for `linux/amd64` and checks the binary is static.
+- `notify-send` on Linux. C7 checks it only with a fake runner, since the
+  validators run on macOS.
