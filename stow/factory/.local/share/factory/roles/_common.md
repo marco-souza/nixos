@@ -15,7 +15,7 @@ Your first message is the task prompt. Every path you need is in it:
 - `Cycle`, `Trip`: the cycle goes up each time the human sends feedback; the
   trip counts passes from planning onward within a cycle.
 - `Base`: the branch the job is based on.
-- `Docs`: the job's documents, relative to the worktree: requirements, tech
+- `Docs`: the job's documents, in the job folder: requirements, tech
   discovery, design, spec, test plan. The ones from steps before yours exist;
   later ones may not yet.
 - `Assignment`: what to do in this run. It can be narrower than your role, for
