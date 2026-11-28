@@ -55,6 +55,14 @@ Agents never run `./stow.sh`, `make switch|boot|mac|update|hardware`,
 `lefthook install`, or `mise run install` without `FACTORY_BIN_DIR` set to a
 temp folder (`AGENTS.md` "Setup", design §10).
 
+Revision, trip 2: T1 to T10 are built (`af96d08`..`24bc230`). The TS files
+are gone from the branch, so read the reference with
+`git show f7fb2cf:stow/factory/.local/share/factory/<path>` (for the
+dashboard, `dashboard.html`). The build judge (`trip-1/build-judge.md` in the
+job folder) sent the branch back with 14 findings and no product question,
+so the requirements and design stand. T11 to T13 fix the findings on the Go
+code as it is now and retake the stale proof.
+
 ## Requirements
 
 1. The branch contains `origin/main` at `f7fb2cf` (T1 merges it; the later
@@ -123,11 +131,15 @@ temp folder (`AGENTS.md` "Setup", design §10).
    `git merge-base --is-ancestor f7fb2cf HEAD && echo contains` prints
    `contains`.
    Proof: output of that command and of `git log --oneline -3 HEAD`
-2. The module is Go 1.27.4 with cobra, and it builds. Check: in the module
-   folder, `go list -m -f '{{.GoVersion}}'` prints `1.27.4`,
-   `go list -m all | grep -E 'spf13/cobra'` prints cobra, and
-   `go build ./...` exits 0.
-   Proof: output of `go list -m -f '{{.GoVersion}}' && go list -m all && go build ./... && echo built`
+2. The module is Go 1.27.4, its only direct requirements are cobra and
+   goldmark, `go.mod` is tidy, and it builds. Check: in the module folder:
+   - `go list -m -f '{{.GoVersion}}'` prints `1.27.4`;
+   - `go list -m -f '{{if not .Indirect}}{{.Path}}{{end}}' all | grep .`
+     prints the module path, `github.com/spf13/cobra` and
+     `github.com/yuin/goldmark`, and nothing else;
+   - `go mod tidy -diff` exits 0 and prints nothing;
+   - `go build ./...` exits 0.
+   Proof: output of `go list -m -f '{{.GoVersion}}' && go list -m -f '{{if not .Indirect}}{{.Path}}{{end}}' all | grep . && go mod tidy -diff && go build ./... && echo built`
 3. `.factory.json` is deep-merged over the defaults, then strictly decoded.
    Check: `go test -race -v -run TestLoad ./internal/config/` passes cases
    where:
@@ -253,33 +265,73 @@ temp folder (`AGENTS.md` "Setup", design §10).
       escalation and failure in the demo), each with its kind's actions
       (design UI section). The failure ticket shows the reason's headline,
       with a "details" toggle that shows the tail;
+    - "Read why" on an env or escalation ticket opens the drawer at the
+      reason file, and "Open logs" on a failure ticket opens the drawer on
+      Logs. After either, a tab click and then a card click still work, and
+      the console shows no `htmx:targetError`;
     - the columns Discovery, Building, Validation, Deploy and Done, with
       cards showing id, feature, step `(k/n)` and age;
+    - running cards and tickets show the current trip's verdict chips, as
+      the reference's `chips()` does: before validation, a `review` row with
+      one chip per lens in `handoff.Lenses` order, then a `judge` chip for
+      the build judge; once validation has started, a `validation` row with
+      the validators in `config.KnownValidators` order, then the validation
+      judge. A judge whose stage is running shows `pending`. Done and
+      discarded cards show no chips;
     - discarded jobs after "Show discarded" is turned on.
-    Proof: screenshot of the demo page, and screenshot with "Show discarded"
-    on and a failure ticket's details open
+    `go test -race -v -run TestBoardChips ./internal/dashboard/` passes too.
+    Proof: screenshot of the demo page with chips on a review card and a
+    validation card; screenshot with "Show discarded" on and a failure
+    ticket's details open; screenshots of the drawer after "Read why" and
+    after "Open logs", each followed by a tab click; output of the test
+    command
 16. The job drawer has Timeline, Docs, Trips and Logs. Check: in the demo,
     click a card (or select it and press Enter):
     - Timeline lists activity lines;
     - Docs lists the five docs as present or "not yet", and a click renders
-      one from `<jobDir>/docs/` as Markdown;
+      one from `<jobDir>/docs/` as Markdown. Rendered Markdown reads in size
+      order: body 14px, `h1` 20px, `h2` 16px, `h3` 14.5px (computed styles);
     - Trips lists trip files, and a click renders one;
     - Logs shows a picker, newest first, and the view follows the end;
-    - Esc closes the drawer;
+    - ←/→ on the tab bar move to the next or previous tab, wrapping, and
+      after any tab switch, by click or key, focus is on the active tab;
+    - Esc closes the drawer and returns focus to the card or ticket that
+      opened it, even after a board poll has replaced that element;
+    - while the drawer is open, on every tab, one poll refreshes its header
+      and the active tab's list: a doc written into the open job's `docs/`
+      turns from "not yet" to present on Docs, and a new agent log shows in
+      the Logs picker, while the picked item and the open view stay;
+    - Approve or Feedback sent from the drawer updates its header at once;
+    - after the drawer closes, the page makes no more `/jobs/` requests;
     - the browser console shows no CSP error while tabs load.
-    Proof: one screenshot per tab
+    Proof: one screenshot per tab; screenshots of Docs before and after a
+    doc is written into the open job's `docs/`, of the drawer header before
+    and after Approve inside it, of the focused tab after ←/→, and of the
+    focused card after Esc following a poll; the browser's network request
+    list after the drawer closes
 17. Actions, toasts, shortcuts and live refresh work. Check: in the demo:
     - Approve on a review ticket removes it from "Needs you" without a page
       reload;
     - Feedback text survives a poll and sends on ⌘/Ctrl+Enter;
-    - Discard asks before it acts;
+    - Discard asks before it acts, and says what is true:
+      `Discard <id>? This closes PR #<n> and deletes <branch> and its worktree. The job folder stays.`
+      for a job with a PR, and
+      `Discard <id>? This deletes <branch> and its worktree. The job folder stays.`
+      for one without;
     - an action the server refuses (for example approving a job that isn't
       waiting) shows a toast with the server's message;
     - a stage change between polls shows a `<id>: <from> → <to>` toast;
     - `j`/`k` move the selection, `a` approves, `f` focuses feedback, `?`
-      opens help, Esc closes it, and keys are ignored while typing.
+      opens help, Esc closes it, and keys are ignored while typing;
+    - the help's "Send the feedback" row shows `⌘` on macOS and `Ctrl`
+      elsewhere, like the feedback boxes.
+    `go test -race -v -run TestDiscardConfirm ./internal/dashboard/` passes
+    too.
     Proof: screenshots of the board before and after Approve, the error
-    toast, the stage-change toast and the help dialog
+    toast, the stage-change toast, and the help dialog on macOS and with
+    `navigator.platform` set to a Linux value; the Discard confirm text for
+    a job with and without a PR (screenshot, or the dialog message as the
+    browser tool reports it); output of the test command
 18. No TypeScript or Bun file is left in the factory package. Check:
     `git ls-files stow/factory | grep -E '\.ts$|(^|/)(package\.json|bun\.lock|tsconfig\.json)$|^stow/factory/\.local/bin/'`
     prints nothing.
@@ -315,11 +367,13 @@ temp folder (`AGENTS.md` "Setup", design §10).
     - `ls "$(git rev-parse --git-common-dir)/hooks"` shows no new lefthook
       hook.
     Proof: output of those commands
-22. Format, vet, lint and tests are clean. Check: `mise run check` in the
-    module folder exits 0. `golangci-lint fmt --diff` prints nothing,
-    `go vet ./...` is silent, `golangci-lint run ./...` reports `0 issues`,
-    and `go test -race ./...` passes every package.
-    Proof: output of `mise run check`
+22. Tidy, format, vet, lint and tests are clean. Check: `mise run check` in
+    the module folder exits 0. It runs `go mod tidy -diff` (prints
+    nothing), `golangci-lint fmt --diff` (prints nothing), `go vet ./...`
+    (silent), `golangci-lint run ./...` (`0 issues`) and
+    `go test -race ./...` (every package passes).
+    `go test -race -count=1 ./...` passes too, so no result is cached.
+    Proof: output of `mise run check` and of `go test -race -count=1 ./...`
 23. Docs, skills and roles change only where the Go CLI needs it. Check:
     - `git diff --stat origin/main...HEAD -- stow/factory/.local/share/factory/roles/`
       lists only `_common.md`, whose `Docs` line says the docs are in the
@@ -335,9 +389,16 @@ temp folder (`AGENTS.md` "Setup", design §10).
     - the package `README.md` covers the commands with `--harness`, the
       config keys and merge rule, the state, browser roles with the two pi
       notes, install, checks, tests, the demo, the conventions and the
-      switch-over steps.
+      switch-over steps;
+    - the package README's "Dependency injection" convention names
+      `deps.Deps` in `internal/deps`, and `grep -n 'app\.Deps' README.md`
+      in the module folder prints nothing;
+    - the package README's checks line names `go mod tidy -diff`, and
+      `AGENTS.md`'s `stow/factory/` validation row lists tidy among what
+      `mise run check` runs.
     Proof: output of the `git diff --stat` and `grep` commands, plus
-    `grep -n -E 'mise run (check|demo|install)|Blueprint|no-auto-install|localhost' AGENTS.md`
+    `grep -n -E 'mise run (check|demo|install)|Blueprint|no-auto-install|localhost|tidy' AGENTS.md`
+    and, in the module folder, `grep -n -E 'deps\.Deps|app\.Deps|tidy' README.md`
 24. A real job runs end to end with the Go binary and writes nothing to
     GitHub. Check: in a scratch repo with a local bare `origin`, `fakegh`
     first on `PATH` as `gh`, and real `claude`, a tiny request goes from
@@ -348,6 +409,48 @@ temp folder (`AGENTS.md` "Setup", design §10).
       branch has no `docs/` file;
     - `.factory/jobs/<id>/docs/` holds the five docs.
     Proof: output of those four checks, and the job's `activity.log`
+25. `factory answer` shows the real cause when a job can't be loaded.
+    Check: `go test -race -v -run TestGrillTurnErrors ./internal/driver/`
+    passes cases where:
+    - no `job.json` gives a `*machine.CommandError` reading
+      `no job <id> (see: factory status)`;
+    - a `.factory.json` with an unknown key gives the config error, naming
+      the file and the key, with no `no job` in it;
+    - a `job.json` with `"version": 2` gives the job load error, with no
+      `no job` in it.
+    Proof: output of that command
+26. A job that stops on a failure writes the full reason to `driver.log`.
+    Check: `go test -race -v -run TestStopLogsFullReason ./internal/driver/`
+    passes: with a multi-line failure reason, what the driver logs through
+    `deps.Log` (a background driver's `logs/driver.log`) holds the summary
+    line and every tail line, while the activity line holds only the
+    summary line.
+    Proof: output of that command
+27. Color has one rule, shared by the agent-output formatter, the CLI's
+    output and its `factory: <msg>` error line. Check, in the module folder:
+    - `go test -race -v -run TestUseColor ./internal/tail/` passes a table
+      of the rule over the environment and whether the writer is a
+      terminal: a terminal with no variable gives color; a terminal with
+      `NO_COLOR` set to `1` or to an empty string gives none; a
+      non-terminal with `FORCE_COLOR=1` gives color, even with
+      `NO_COLOR=1`; `FORCE_COLOR=0` forces nothing (color on a terminal,
+      none elsewhere);
+    - `grep -rn -E 'func (paint|useColor|isTerminal)\b' internal/cli`
+      prints nothing;
+    - `grep -rn ModeCharDevice internal --include='*.go'` prints one line,
+      in `internal/tail`.
+    Proof: output of the test command and of the two `grep` commands
+28. Each domain list is defined once, and dead code is gone. Check, in the
+    module folder:
+    - `grep -rn -E '\b(docKinds|lenses|validators|harnesses) *=' internal --include='*.go' | grep -v _test.go`
+      prints nothing;
+    - `grep -rn -E '!= config\.(Claude|Pi)' internal --include='*.go'`
+      prints nothing;
+    - `go doc ./internal/job DocKinds`, `go doc ./internal/config Harnesses`
+      and `go doc ./internal/config Harness.Valid` each print a
+      declaration;
+    - `grep -rn CommitPaths internal` prints nothing.
+    Proof: output of those commands
 
 ## Out of scope
 
@@ -367,6 +470,12 @@ temp folder (`AGENTS.md` "Setup", design §10).
 - Role changes beyond `roles/_common.md`'s `Docs` line.
 - Test libraries (testify and the like) and Go dependencies other than
   cobra and goldmark.
+- The notes the build judge dismissed (its `## Dismissed`): the double
+  write on an unknown id, auth, AppleScript escaping, per-action success
+  toasts, a × on toasts, a light theme, a focus trap, and the like.
+- `golang.org/x/text` for `Slugify`, or any other new dependency.
+- A poll per drawer tab, or a JSON endpoint, for the drawer refresh.
+- A ←/→ row in the help dialog: the reference's help has none.
 
 ## Assumptions
 
@@ -404,6 +513,30 @@ temp folder (`AGENTS.md` "Setup", design §10).
   (criterion 5), not by a live pi run. The requirements' Access excludes
   pi. The manual check from design §6 goes in the PR's "Before merging"
   note (requirement 19) and the package README.
+- [impl] `job.DocKinds` owns the list of job docs: `job.Paths.Doc` defines
+  their files, and `driver`, `harness` and `dashboard` already import
+  `job`. The drawer shows each kind with `-` read as a space.
+- [impl] `config.Harnesses` and `Harness.Valid()` are the one harness
+  check. The lenses stay in `handoff.Lenses` and the validators in
+  `config.KnownValidators`, where they already live.
+- [impl] The color rule stays the reference's (`src/tail.ts` `useColor` at
+  `f7fb2cf`): a `FORCE_COLOR` other than empty or `0` turns color on;
+  otherwise any `NO_COLOR`, even empty, turns it off; otherwise the writer
+  must be a terminal. It lives in `tail` as a pure function of the
+  environment and the terminal check, so terminal cases can be tested.
+- [impl] `GrillTurn` maps only a missing `job.json` to `no job …`, as
+  `src/driver.ts:60` does. `newRun` wraps the missing file's error with
+  `%w`, so `errors.Is(err, fs.ErrNotExist)` tells it apart.
+- [impl] `mise run check` runs `go mod tidy -diff` first, so an untidy
+  `go.mod` fails the check instead of going unnoticed.
+- [impl] The drawer refresh rebuilds the header and the active tab's list
+  and leaves the open doc or log view alone, as the reference's `renderTab`
+  does ("the list is rebuilt where the reader left it, the view stays").
+  The log view keeps its own follow poll. It lives inside the drawer, so it
+  stops when the drawer closes.
+- [impl] `hx-disinherit="hx-swap"` on `#board` fixes "Read why" and "Open
+  logs" at the cause: the board's `outerHTML` swap no longer reaches the
+  controls inside it.
 
 ## Tasks
 
@@ -824,11 +957,182 @@ temp folder (`AGENTS.md` "Setup", design §10).
     as they are, and include no tokens.
 - Done when: acceptance criterion 24
 
+### T11: Fix the backend findings
+- Specialist: backend
+- Files: `internal/driver/grill.go`, `internal/driver/run.go`,
+  `internal/driver/driver_test.go`, `internal/tail/tail.go`,
+  `internal/tail/tail_test.go`, `internal/ui/ui.go`, `internal/cli/root.go`,
+  `internal/cli/shared.go`, `internal/cli/run.go`,
+  `internal/cli/discard.go`, `internal/cli/tail.go`,
+  `internal/job/paths.go`, `internal/config/config.go`,
+  `internal/harness/harness.go`, `internal/app/new.go`,
+  `internal/dashboard/handlers.go`, `internal/git/git.go`, `go.mod`,
+  `go.sum`
+- Pattern: typed errors: `internal/machine/machine.go` (`CommandError`,
+  matched with `errors.As`); failure reasons: `internal/proc/exiterror.go`;
+  output: `ui.Paint` over `UseColor` in `internal/tail/tail.go`; dependency
+  injection: `internal/deps/deps.go` (a recording `Log` in tests); tests:
+  `internal/machine/machine_test.go`
+- Does:
+  - Build judge finding 8 (`internal/driver/grill.go:33-36`): `GrillTurn`
+    returns `&machine.CommandError{Msg: "no job <id> (see: factory status)"}`
+    only when `job.json` is missing. `newRun` wraps the `os.Stat` error
+    with `%w`, and `GrillTurn` picks it out with
+    `errors.Is(err, fs.ErrNotExist)`. Every other `newRun` error
+    (`config.Load`, `job.Load`) is returned as it is. Add
+    `TestGrillTurnErrors` in `driver_test.go` (criterion 25).
+  - Finding 9 (`internal/driver/run.go:156-166`): when `stop` finds the
+    job waiting on a failure, it logs the full `j.Reason` (summary line
+    plus tail) through `deps.Log` after the headline line, so a background
+    driver's `logs/driver.log` holds it. The activity line from `note`
+    keeps `ui.Headline` only. Add `TestStopLogsFullReason` (criterion 26).
+  - Finding 10: one color rule, in `internal/tail/tail.go`:
+    - `UseColor(w io.Writer) bool` applies the rule in Assumptions through
+      a pure helper over the environment and `IsTerminal`.
+      `IsTerminal(f *os.File) bool` is the module's only `ModeCharDevice`
+      check. The formatter passes the writer it prints to.
+    - `ui.Paint(c, s)` uses `tail.UseColor(os.Stdout)`. Add
+      `ui.PaintTo(w, c, s)` for any writer.
+    - `cli.Execute` (`root.go:23`) and `cli/run.go:34` print
+      `factory: <msg>` with `ui.PaintTo(stderr, ui.Red, …)`. Discard's
+      terminal check uses `tail.IsTerminal` on stdin and stdout. Delete
+      `paint`, `useColor` and `isTerminal` from `internal/cli`.
+    - Extend `TestUseColor` with the table of criterion 27.
+  - Finding 11: each list once, exported by the package that owns it:
+    - `job.DocKinds`, in `internal/job/paths.go` next to `Paths.Doc`,
+      replaces `docKinds` in `internal/driver/run.go:245`,
+      `internal/harness/harness.go:59` and
+      `internal/dashboard/handlers.go:36-42`.
+    - `internal/dashboard/handlers.go:227-228` use `handoff.Lenses` and
+      `config.KnownValidators`.
+    - `config.harnesses` becomes `config.Harnesses`, with
+      `func (h Harness) Valid() bool`. Config validation,
+      `internal/app/new.go:64`, `internal/harness/harness.go:29` and
+      `internal/cli/tail.go:24` call `Valid`, and their messages list
+      `config.Harnesses`.
+  - Finding 12: run `go mod tidy`, so cobra and goldmark are the only
+    direct requirements and `go mod tidy -diff` exits 0.
+  - Finding 14: delete `Git.CommitPaths` (`internal/git/git.go:89-120`)
+    and anything only it used.
+  - `mise run check` in the module folder must pass. Save the proof of
+    criteria 25 to 28.
+- Done when: acceptance criteria 25, 26, 27, 28
+
+### T12: Close the dashboard's parity gaps and retake its proof
+- Specialist: frontend
+- Files: `internal/dashboard/templates/board.html`,
+  `internal/dashboard/templates/job.html`,
+  `internal/dashboard/templates/drawer.html`,
+  `internal/dashboard/templates/page.html`,
+  `internal/dashboard/static/app.js`, `internal/dashboard/web/app.css`,
+  `internal/dashboard/static/app.css`, `internal/dashboard/view.go`,
+  `internal/dashboard/handlers.go`, `internal/dashboard/server_test.go`,
+  `internal/testkit/demo/seed.go`
+- Pattern: UI: `internal/dashboard/templates/*.html` with htmx, plus
+  `internal/dashboard/static/app.js`; styles:
+  `internal/dashboard/web/app.css`, built with `mise run css`; HTTP:
+  `internal/dashboard/handlers.go`; tests:
+  `internal/dashboard/server_test.go`. Parity is checked against
+  `git show f7fb2cf:stow/factory/.local/share/factory/dashboard.html`.
+- Does:
+  - Build judge finding 1 (`templates/job.html:26-27`,
+    `templates/board.html:4`): put `hx-disinherit="hx-swap"` on `#board`,
+    so its `outerHTML` swap stops reaching the controls inside it. No
+    per-button override. "Read why" and "Open logs" then fill `#drawer`
+    and open it.
+  - Finding 2 (`templates/drawer.html:23,26`): replace the Timeline-only
+    poll with one poll on the open drawer:
+    - one element of the drawer, not of a tab, GETs
+      `/jobs/{id}?tab=<active tab>` every 2 s and on `actionDone` from the
+      body (`handlers.go:636` already sends that trigger);
+    - it swaps in `#drawer-head` and the active tab's list (give the
+      Timeline list and the side `nav` one id, for example
+      `#drawer-list`), and leaves `#view` alone;
+    - `app.js` adds the reader's current pick to that request in
+      `htmx:configRequest`, so the server marks the same item;
+    - closing the drawer empties `#drawer`, so every poll inside it stops.
+  - Finding 3 (`view.go:51-85`, `templates/job.html:1-17,42-55`): add the
+    verdict chips row to running cards and tickets, ported from the
+    reference's `chips()` and `chip()` (`dashboard.html:952-976`):
+    - `review` with the lenses in `handoff.Lenses` order, then the build
+      judge; once validation has started, `validation` with
+      `config.KnownValidators`, then the validation judge;
+    - `pending` while that judge's stage runs;
+    - the short names `prod`, `sec` and `cap`; the marks ✓ (PASS,
+      APPROVE), ✗ (CHANGES, FAIL), ! (ENV, ESCALATE) and … (pending); a
+      `title` of `<name>: <verdict>`; color from the existing verdict
+      tones;
+    - none on done or discarded cards.
+    Make sure the demo seed has a running job in review and one in
+    validation, each with some verdicts in. Add `TestBoardChips`.
+  - Finding 4 (`templates/job.html:24`): the Discard confirm tests
+    `$.Job.PR`, not `PRNumber`, and reads as criterion 17 says, with the
+    PR number and the branch. Add `TestDiscardConfirm`, with and without a
+    PR.
+  - Finding 5 (`static/app.js:38-48`, `templates/drawer.html:18`):
+    - `setDrawer(true)` remembers the opener's element id (`t-<id>` or
+      `c-<id>`). On close, focus goes to the element that has that id now,
+      else to the first `[data-card]` of the same job;
+    - after a drawer swap from a tab click, focus moves to the active tab;
+    - ←/→ on a focused tab click the next or previous tab, wrapping
+      (reference `dashboard.html:1563-1569`). Handle them before the
+      keydown handler returns early for an open drawer.
+  - Finding 6 (`web/app.css:221`): give `.md` `font-size: 14px`, so its
+    body sits under `h1` 20px, `h2` 16px and `h3` 14.5px. Rebuild
+    `static/app.css` with `mise run css` and commit it.
+  - Finding 7 (`templates/page.html:48`): give the help's modifier `kbd`
+    the `mod` class, so `applyMod` sets it, and drop the unused
+    `id="mod-key"`.
+  - `go test -race ./internal/dashboard/` and `mise run check` must pass.
+  - Retake the proof of criteria 15, 16 and 17 from `mise run demo` in a
+    browser, replacing the stale screenshots in the proof folder.
+- Done when: acceptance criteria 15, 16, 17
+
+### T13: Fix the package README, guard tidiness, and retake the toolchain proof
+- Specialist: general
+- Files: `mise.toml`, `README.md` (module folder), repo-root `AGENTS.md`
+- Pattern: docs: the module's `README.md` conventions, pointed at by
+  `AGENTS.md` `## Blueprint`; toolchain: the `mise.toml` tasks
+- Does:
+  - Build judge finding 13 (`README.md:204`): the "Dependency injection"
+    convention names `deps.Deps` (in `internal/deps`, built by
+    `app.MakeDeps`), not `app.Deps`.
+  - The "Output" convention says color has one rule, `tail.UseColor(w)`,
+    reached through `ui.Paint` and `ui.PaintTo` (T11, finding 10).
+  - The cause of finding 12: the `check` task in `mise.toml` runs
+    `go mod tidy -diff` first. The README's checks line (`README.md:180`)
+    and `AGENTS.md`'s `stow/factory/` validation row (line 63) name it.
+    Don't touch the `task-pipeline` rows.
+  - In the module folder, run `mise run check`,
+    `go test -race -count=1 ./...` and the commands of criteria 2 and 23.
+    Retake the proof of criteria 2, 22 and 23, replacing the stale files.
+- Done when: acceptance criteria 2, 22, 23
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
-board, tickets, drawer, toasts and shortcuts change. The CLI gains
-`--harness`, and status output changes for multi-line reasons.
+board, tickets, drawer, toasts and shortcuts change. This trip adds the
+verdict chips, fixes "Read why", "Open logs", the drawer refresh, focus
+and keys, the Discard text, the Markdown sizes and the help's modifier.
+The CLI gains `--harness`, and status output changes for multi-line
+reasons.
+
+## Changes
+- Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
+- Finding 2, the drawer refreshes only on Timeline: T12
+- Finding 3, verdict chips missing on cards and tickets: T12, using T11's exported lists
+- Finding 4, Discard confirm text false without a PR: T12
+- Finding 5, drawer focus and ←/→ keys: T12
+- Finding 6, Markdown heading sizes: T12
+- Finding 7, help modifier key: T12
+- Finding 8, `GrillTurn` hides the real cause: T11
+- Finding 9, `driver.log` lacks the full reason: T11
+- Finding 10, a second color rule in `cli`: T11; README convention in T13
+- Finding 11, duplicated domain lists: T11
+- Finding 12, untidy `go.mod`: T11; the `mise run check` guard in T13
+- Finding 13, README names `app.Deps`: T13
+- Finding 14, dead `Git.CommitPaths`: T11
+- Stale proof of criteria 2, 15, 16, 17 and 22 (the judge's "Why"): T13 retakes 2 and 22, T12 retakes 15, 16 and 17
 
 ## Run
-T1, T2, T3, T4, T5, T6, T7, T8, T9, T10
+T11, T12, T13
