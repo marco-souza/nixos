@@ -75,6 +75,19 @@ shows the false toasts. T14 and T15 fix the code as it is now. T16 retakes
 the dashboard proof. Criteria 15, 16, 17, 25 and 27 change; no number
 moves.
 
+Revision, trip 4: T14 and T15 are built (`c5bfa9e`, `8d64700`), and T16
+took the dashboard proof. The build judge (`trip-3/build-judge.md` in the
+job folder) sent the branch back with 3 findings and no product question,
+so the requirements and design stand. The drawer's `sig` hashes the card's
+ages (`internal/dashboard/handlers.go:172,183`,
+`internal/dashboard/view.go:263,302-303`), so for a minute after any write
+to the open job a drawer poll answers 200 with nothing changed. The first
+page render's `<title>` has no "(N)" count, and a 204 board poll no longer
+adds it (`internal/dashboard/templates/page.html:7`). The reference's
+`revealPick` was dropped, so "Read why" at 390 px opens Trips with the
+picked file out of sight. T17 fixes the code as it is now. T18 retakes the
+proof of criteria 15 and 16, which change; no number moves.
+
 ## Requirements
 
 1. The branch contains `origin/main` at `f7fb2cf` (T1 merges it; the later
@@ -272,7 +285,9 @@ moves.
     `mise run demo`, then open `http://localhost:8000`. The page shows:
     - the header: project name, counts of running, needs-you and done jobs,
       a green sync dot, "Notify me" while the permission is undecided, and
-      `?`;
+      `?`. From the first load, before any poll, the tab title reads
+      `(<n>) Software Factory – <project>` when n jobs need you, and
+      `Software Factory – <project>` when none do;
     - "Needs you", with one ticket per waiting job (grill, review, env,
       escalation and failure in the demo), each with its kind's actions
       (design UI section). The failure ticket shows the reason's headline,
@@ -281,6 +296,10 @@ moves.
       reason file, and "Open logs" on a failure ticket opens the drawer on
       Logs. After either, a tab click and then a card click still work, and
       the console shows no `htmx:targetError`;
+    - when the drawer opens or a tab is clicked, the side list scrolls so
+      the picked item is in view: at 390 px wide, "Read why" on the
+      escalation ticket opens Trips with `trip-1/build-judge.md` picked and
+      inside the strip's visible box, with no scrolling by hand;
     - the columns Discovery, Building, Validation, Deploy and Done, with
       cards showing id, feature, step `(k/n)` and age;
     - running cards and tickets show the current trip's verdict chips, as
@@ -294,13 +313,19 @@ moves.
       tone, a dashed border (`badge-dash`) while pending, bold for the
       judge;
     - discarded jobs after "Show discarded" is turned on.
-    `go test -race -v -run TestBoardChips ./internal/dashboard/` passes too,
-    and `grep -n '\.chip' internal/dashboard/web/app.css` prints nothing.
+    `go test -race -v -run 'TestBoardChips|TestPageTitleCount' ./internal/dashboard/`
+    passes too, and `grep -n '\.chip' internal/dashboard/web/app.css`
+    prints nothing.
     Proof: screenshot of the demo page with chips on a review card and a
     validation card, next to the card's other badges; screenshot with
     "Show discarded" on and a failure ticket's details open; screenshots of
     the drawer after "Read why" and after "Open logs", each followed by a
-    tab click; output of the test command and of the `grep`
+    tab click; at 390 px, a screenshot of the drawer right after "Read why"
+    on the escalation ticket, with the picked judge file visible in the
+    Trips strip, plus the strip's `scrollLeft` and the bounding boxes of
+    the strip and the pick as the browser tool reports them;
+    `document.title` as the browser tool reports it right after the page
+    loads; output of the test command and of the `grep`
 16. The job drawer has Timeline, Docs, Trips and Logs. Check: in the demo,
     click a card (or select it and press Enter):
     - Timeline lists activity lines;
@@ -318,8 +343,12 @@ moves.
       turns from "not yet" to present on Docs, and a new agent log shows in
       the Logs picker, while the picked item and the open view stay;
     - a poll that finds nothing changed answers `204 No Content` and leaves
-      the page alone: while the open job isn't moving, the network list
-      shows the `/board?sig=…` and `/jobs/…&sig=…` polls answered 204;
+      the page alone: while no job moves, the network list shows the
+      `/board?sig=…` and `/jobs/…&sig=…` polls answered 204. The drawer's
+      `sig` covers only what its header and list show, so the clock alone
+      never changes it: in the minute after the open job's `job.json` is
+      written (its card's age counts seconds), the drawer's polls still
+      answer 204, while the board's may answer 200 as the ages tick;
     - a poll that does change something leaves focus where it was, on a
       side-list pick, the header's Approve or a ticket's Read why, and the
       side list keeps its scroll: at 390 px wide, the Trips strip scrolled
@@ -328,15 +357,18 @@ moves.
     - after the drawer closes, the page makes no more `/jobs/` requests;
     - the browser console shows no CSP error while tabs load.
     `go test -race -v -run 'TestPollSig|TestControlIDs' ./internal/dashboard/`
-    passes too.
+    passes too. `TestPollSig` includes a drawer poll after only the clock
+    moved, on a job written seconds before, which gets 204.
     Proof: one screenshot per tab; screenshots of Docs before and after a
     doc is written into the open job's `docs/`, of the drawer header before
     and after Approve inside it, of the focused tab after ←/→, of the
     focused card after Esc following a poll, of focus on a pick and on the
     header's Approve after a poll that changed the drawer, and at 390 px of
     the Trips strip scrolled sideways before and after such a poll; the
-    browser's network request list showing 204 polls, and after the drawer
-    closes; output of the test command
+    browser's network request list showing 204 board and drawer polls while
+    no job moves, 204 drawer polls within a minute of a write to the open
+    job's `job.json`, and no `/jobs/` request after the drawer closes;
+    output of the test command
 17. Actions, toasts, shortcuts and live refresh work. Check: in the demo:
     - Approve on a review ticket removes it from "Needs you" without a page
       reload;
@@ -510,18 +542,27 @@ moves.
   cobra and goldmark.
 - The notes the build judge dismissed (its `## Dismissed`): the double
   write on an unknown id, auth, AppleScript escaping, per-action success
-  toasts, a × on toasts, a light theme, a focus trap, and the like.
+  toasts, a × on toasts, a light theme, a focus trap, and the like. The
+  Trips strip at 390 px is no longer among them: the trip-3 judge brought
+  it back as parity (criterion 15, T17).
 - `golang.org/x/text` for `Slugify`, or any other new dependency.
 - A poll per drawer tab, or a JSON endpoint, for the drawer refresh.
 - A ←/→ row in the help dialog: the reference's help has none.
 - idiomorph or any other new vendored library, and focus or scroll code
   per control in `app.js`. The poll fix is the `sig` rule, ids and child
-  swaps (T15).
+  swaps (T15). The one scroll step `app.js` gets is the reference's
+  `revealPick`, on a full drawer swap (T17).
 - A `sig` on the log view's own follow poll.
 - The notes the trip-2 build judge dismissed (its `## Dismissed`): the
   repeated summary line in `driver.log`, the two ANSI wrappers, focus after
   the feedback box goes away, a toast over the drawer's ✕, and the trip-1
   carry-overs.
+- The notes the trip-3 build judge dismissed (its `## Dismissed`): pending
+  chips at full brightness, the Timeline `#drawer-list` wrapper, `logsTab`
+  rebuilding its paths, the two ways `/board` and `/jobs/{id}` tell a poll,
+  and the `tab-<name>` ids.
+- Changing what the board's `sig` covers. Cards and tickets show ages, so
+  it ticks with them.
 
 ## Assumptions
 
@@ -609,6 +650,22 @@ moves.
 - [impl] The dashboard proof is its own task (T16). T15's fixes plus about
   twenty screenshots don't fit one builder's 30-minute window. A second
   builder also checks the fixes in the browser on the way.
+- [impl] The drawer's data holds no field computed from the clock. `view`
+  builds what the board and the drawer both show, and a board-only step
+  adds the ages (`Ago`, `Waited`, `WaitedAt`). That fixes the cause, the
+  drawer carrying the card's ages, instead of zeroing them before the
+  hash. Fields the drawer doesn't render but that change only with the
+  job (chips, running agents) stay in its `sig`, as the reference's
+  `drawer.sig` hashes the raw job (`dashboard.html:1329`).
+- [impl] One `title` template serves the full page and the board's OOB
+  answer, so the first render and a poll write the same title.
+- [impl] The pick is revealed only after a swap into `#drawer` (open, "Read
+  why", "Open logs", a tab click). Polls swap into `#drawer-list`, so they
+  leave the reader's scroll alone, as the reference's `renderTab` does
+  (`dashboard.html:1378-1393`).
+- [impl] The proof of criteria 15 and 16 is retaken in full by a second
+  builder (T18), as in trip 3: both criteria change, and their proof is
+  about thirty files.
 
 ## Tasks
 
@@ -1357,13 +1414,116 @@ moves.
     file and in your build notes.
 - Done when: acceptance criteria 15, 16, 17
 
+### T17: Keep the drawer's sig off the clock, count in the first title, reveal the pick
+- Specialist: frontend
+- Files: `internal/dashboard/view.go`, `internal/dashboard/handlers.go`,
+  `internal/dashboard/templates/page.html`,
+  `internal/dashboard/templates/board.html`,
+  `internal/dashboard/static/app.js`, `internal/dashboard/server_test.go`
+- Pattern: polls: the `sig` rule of the package `README.md` "Dashboard"
+  convention (`README.md:233-237`), with `sigOf` in
+  `internal/dashboard/view.go`; UI: `internal/dashboard/templates/*.html`
+  with htmx 2, plus `internal/dashboard/static/app.js`; tests:
+  `internal/dashboard/server_test.go`, with `testkit.FakeClock`
+  (`internal/testkit/clock.go`) as a clock the test moves. Parity is
+  checked against
+  `git show f7fb2cf:stow/factory/.local/share/factory/dashboard.html`
+  (`:1136` the title, `:1329` `drawer.sig`, `:1392,1403-1410`
+  `revealPick`).
+- Does:
+  - Trip-3 build judge finding 1 (`handlers.go:172,183`,
+    `view.go:63,77-78,263,302-303`): the drawer's `sig` covers only what
+    `drawer-head` and `drawer-list` render, so the clock alone never
+    changes it.
+    - `s.view(j)` takes no clock and fills no age. `ticket` no longer
+      takes `now`.
+    - A board-only step fills `Ago` on every card, and `Waited` and
+      `WaitedAt` on every ticket, from `s.deps.Now()`. `buildBoard` calls
+      it for each job it shows. The board's `sig` still covers the ages.
+    - The drawer builds its `Job` with `s.view(j)` alone.
+    - `TestPollSig` gets a case: the fixture's `deps.Now` is a clock the
+      test moves (`testkit.FakeClock`, moved with `Sleep`), and the job's
+      `UpdatedAt` is a few seconds before it. Take the drawer's `sig` from
+      a full render, move the clock 30 s, and poll with that `sig`: 204,
+      empty body. In the same case, the board's poll with the `sig` taken
+      before the move gets 200, since the card's age changed.
+  - Finding 2 (`templates/page.html:7`, `templates/board.html:3`): one
+    `title` template writes
+    `{{if .Needs}}({{.NeedsCount}}) {{end}}Software Factory – {{.Project}}`.
+    `page` uses it in `<head>`, and the board's OOB answer uses it in
+    place of its own `<title>` line. Add `TestPageTitleCount`: `GET /`
+    with the fixture's one waiting job holds
+    `<title>(1) Software Factory – `; after the job is saved in `build`,
+    `GET /` holds `<title>Software Factory – ` with no count.
+  - Finding 3 (`static/app.js`): port `revealPick(side)` from the
+    reference (`dashboard.html:1403-1410`). In `htmx:afterSettle`, after a
+    swap into `#drawer` and after `setDrawer(true)`, when `#drawer-list`
+    is the side `nav`, scroll it on both axes so its
+    `[aria-current="true"]` pick is inside its box, with the reference's
+    8 px margin. A poll swaps into `#drawer-list`, never `#drawer`, so it
+    never calls it, and the reader's scroll stays (criterion 16).
+  - Check in a browser against a demo built from HEAD (`mise run demo`, or
+    `go run ./internal/testkit/demo -dir <folder> -port <free port>` when
+    8000 is taken; never a server that was already running):
+    - set the open job's `updatedAt` in its `job.json` to now, and see its
+      drawer polls answer 204 while its card's age ticks;
+    - the title has the count right after load;
+    - at 390 px, "Read why" on the escalation ticket shows the picked
+      judge file in the Trips strip;
+    - a changing poll still leaves the strip where it was scrolled.
+  - `go test -race ./internal/dashboard/`, `mise run check` and
+    `go test -race -count=1 ./...` in the module folder must pass. Retake
+    the proof of criteria 14 and 22, replacing the stale files.
+- Done when: acceptance criteria 14, 22, and the Go tests of criteria 15
+  and 16 (`TestBoardChips`, `TestPageTitleCount`, `TestPollSig`,
+  `TestControlIDs`) and criterion 15's `grep` pass. T18 takes their
+  browser proof.
+
+### T18: Retake the proof of criteria 15 and 16
+- Specialist: general
+- Files: none in the repo. Proof only.
+- Pattern: none
+- Does:
+  - Trip-3 build judge findings 1 to 3 change criteria 15 and 16, and
+    `ac16-network-204.txt` was taken on an idle job. After T17, take every
+    item on the `Proof:` lines of criteria 15 and 16 from a demo built
+    from HEAD. Run `mise run demo` in the module folder, or
+    `go run ./internal/testkit/demo -dir <folder> -port <free port>` when
+    8000 is taken. Never use the factory's Target or any other server
+    that was already running. Before you start, check that the page is
+    current: right after load, `document.title` starts with the demo's
+    needs-you count in parentheses, for example `(5) `.
+  - Replace every old `ac15-*` and `ac16-*` file in the proof folder.
+    Leave the `ac17-*` files alone.
+  - No screenshot may show a toast that its criterion doesn't expect.
+  - How to set up the harder items:
+    - a write in the last minute: with the drawer open on a job, set
+      `updatedAt` in `<folder>/.factory/jobs/<id>/job.json` to the current
+      UTC time (for example with `jq`), leaving the rest as it is. Then
+      record the network list for 30 s: the `/jobs/…&sig=…` polls answer
+      204. Put the time of the write and that request list in
+      `ac16-network-204.txt`, next to the list for no job moving and the
+      list after the drawer closes;
+    - write a doc or a log while the drawer is open: write the file into
+      the same job folder;
+    - the 390 px shots: resize the browser to 390 px wide before you open
+      the drawer. For the revealed pick, click "Read why" on the
+      escalation ticket and take the screenshot without scrolling the
+      strip. Then report the strip's `scrollLeft` and the bounding boxes
+      of the strip and of its `aria-current="true"` pick;
+    - the network list: the browser tool's request list.
+  - Change no code. If a check fails, record what you saw in the proof
+    file and in your build notes.
+- Done when: acceptance criteria 15, 16
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
-board, tickets, drawer, toasts and shortcuts change. This trip stops the
-false toasts and notifications while a drawer is open, keeps focus and
-scroll across polls, and turns the verdict chips into daisyUI badges. The
-CLI gains `--harness`, and status output changes for multi-line reasons.
+board, tickets, drawer, toasts and shortcuts change. The CLI gains
+`--harness`, and status output changes for multi-line reasons. This trip
+stops the drawer re-rendering when nothing in it changed, shows the
+needs-you count in the tab title from the first load, and scrolls the
+picked file into view when the drawer opens or a tab switches.
 
 ## Changes
 - Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
@@ -1387,6 +1547,11 @@ CLI gains `--harness`, and status output changes for multi-line reasons.
 - Trip-2 finding 4, a hand-made `.chip` pill next to daisyUI's `badge`: T15
 - Trip-2 finding 5, missing and stale proof for criteria 15, 16 and 17: T16, after T15
 - Trip-2 note that an APPROVE will escalate (new dependencies, hooks, build config, blueprint, the pi browser assumption): no task, since it is for the human
+- Trip-3 build judge finding 1, the drawer's `sig` ticks with the clock (`trip-3/build-judge.md`): T17; criterion 16 tightened, its proof retaken by T18
+- Trip-3 finding 2, the tab title lacks the needs-you count until the board changes: T17; criterion 15 gains the title, proof by T18
+- Trip-3 finding 3, the picked item isn't revealed when the drawer opens or a tab switches: T17; criterion 15 gains the check, and Out of scope no longer dismisses the Trips strip at 390 px; proof by T18
+- Trip-3 stale `ac16-network-204.txt`, taken on an idle job: T18
+- Trip-3 note that an APPROVE will still escalate (new dependencies, hooks, build config, blueprint, the pi browser assumption): no task, since it is for the human
 
 ## Run
-T14, T15, T16
+T17, T18
