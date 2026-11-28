@@ -41,11 +41,17 @@ function setDrawer(open) {
   ov.classList.toggle('open', open)
   ov.inert = !open
   if (open) {
-    drawerBack = document.activeElement
+    opener = { id: document.activeElement?.closest?.('[data-card]')?.id ?? '', job: $('drawer-root')?.dataset.job ?? '' }
     ov.querySelector('.sheet-close').focus()
-  } else drawerBack?.focus?.()
+  } else {
+    // The opener may have been replaced by a poll: go by its id now, else to the job's first card.
+    const back = $(opener.id) ?? document.querySelector(`[data-card][data-job="${CSS.escape(opener.job)}"]`)
+    // Emptying the drawer stops every poll inside it.
+    $('drawer').replaceChildren()
+    back?.focus()
+  }
 }
-let drawerBack = null
+let opener = { id: '', job: '' }
 
 // ==== Polls: toasts on stage changes, notifications, the sync dot ====
 
@@ -95,6 +101,13 @@ htmx.on('htmx:afterRequest', (e) => {
   $('sync').classList.toggle('text-error', !ok)
 })
 
+// The drawer's poll marks the item the reader has picked.
+htmx.on('htmx:configRequest', (e) => {
+  if (e.detail.elt.id !== 'drawer-poll') return
+  const pick = document.querySelector('#drawer-list .pick[aria-current="true"]')
+  if (pick?.dataset.pick) e.detail.parameters.pick = pick.dataset.pick
+})
+
 htmx.on('htmx:beforeSwap', (e) => {
   const d = e.detail
   const path = d.pathInfo.requestPath
@@ -125,6 +138,7 @@ htmx.on('htmx:afterSettle', (e) => {
   if (t?.id === 'drawer' && t.querySelector('#drawer-root')) {
     setDrawer(true)
     follow = t.querySelector('#view')?.dataset.tab === 'logs'
+    if (e.detail.requestConfig?.elt?.matches?.('[role="tab"]')) t.querySelector('[role="tab"][aria-selected="true"]')?.focus()
   }
   if (follow) {
     follow = false
@@ -169,6 +183,11 @@ document.addEventListener('keydown', (e) => {
     return e.target.form.requestSubmit()
   }
   if (e.metaKey || e.ctrlKey || e.altKey) return
+  if (e.target.matches?.('[role="tab"]') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const tabs = [...e.target.parentElement.querySelectorAll('[role="tab"]')]
+    tabs.at((tabs.indexOf(e.target) + (e.key === 'ArrowRight' ? 1 : -1)) % tabs.length).click()
+    return e.preventDefault()
+  }
   if (document.querySelector('dialog[open]')) return // a dialog handles its own keys, Esc included
   if (e.key === 'Escape' && $('overlay').classList.contains('open')) {
     e.preventDefault()

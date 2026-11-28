@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"html/template"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/config"
+	"github.com/marco-souza/nixos/stow/factory/internal/handoff"
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
 	"github.com/marco-souza/nixos/stow/factory/internal/ui"
 )
@@ -77,6 +79,77 @@ type jobView struct {
 	Detail        string
 	Hint          []hintPart
 	WhyTab, WhyAt string
+
+	// Chips are the verdicts of the current phase; nil on finished jobs.
+	Chips *chipRow
+}
+
+// chipRow is a row of verdict chips: the review lenses or the validators.
+type chipRow struct {
+	Label string
+	Chips []chip
+}
+
+// chip is one verdict. Judge marks the judge's own.
+type chip struct {
+	Name, Text, Verdict, Mark, Tone string
+	Judge                           bool
+}
+
+var (
+	shortNames  = map[string]string{"product": "prod", "security": "sec", "capacity": "cap"}
+	verdictMark = map[string]string{
+		"PASS": "✓", "APPROVE": "✓", "CHANGES": "✗", "FAIL": "✗",
+		"ENV": "!", "ESCALATE": "!", pendingVerdict: "…",
+	}
+)
+
+const pendingVerdict = "pending"
+
+func newChip(name, verdict string, judge bool) chip {
+	mark, ok := verdictMark[verdict]
+	if !ok {
+		mark = "?"
+	}
+	text := name
+	if short, ok := shortNames[name]; ok {
+		text = short
+	}
+	tone := tones[verdict]
+	if verdict == pendingVerdict {
+		tone = pendingVerdict
+	}
+	return chip{Name: name, Text: text, Verdict: verdict, Mark: mark, Tone: tone, Judge: judge}
+}
+
+// chipsOf is the verdict chips of the current trip's latest phase: the
+// validators and the validation judge once validation has started, else the
+// lenses and the build judge. The judge reads pending while its stage runs.
+func chipsOf(j job.Job) *chipRow {
+	if len(j.Trips) == 0 {
+		return nil
+	}
+	t := j.Trips[len(j.Trips)-1]
+	row := func(label string, verdicts map[string]string, want []string, judge string, judgeStage job.Stage) *chipRow {
+		if judge == "" && j.Stage == judgeStage {
+			judge = pendingVerdict
+		}
+		if len(verdicts) == 0 && judge == "" {
+			return nil
+		}
+		r := &chipRow{Label: label}
+		for _, n := range order(slices.Collect(maps.Keys(verdicts)), want) {
+			r.Chips = append(r.Chips, newChip(n, verdicts[n], false))
+		}
+		if judge != "" {
+			r.Chips = append(r.Chips, newChip("judge", judge, true))
+		}
+		return r
+	}
+	if r := row("validation", t.Validations, config.KnownValidators, t.ValidationJudge, job.StageValidationJudge); r != nil {
+		return r
+	}
+	return row("review", t.Reviews, handoff.Lenses, t.BuildJudge, job.StageBuildJudge)
 }
 
 // hintPart is a piece of the next-step hint: a command or the words between.
@@ -180,6 +253,9 @@ func (s *Server) view(j job.Job, now time.Time) jobView {
 		}
 	case job.StageDiscarded:
 		v.Final, v.Discarded, v.Note = true, true, "Discarded"
+	}
+	if !v.Final {
+		v.Chips = chipsOf(j)
 	}
 	if ui.NeedsYou(j) {
 		s.ticket(&v, j, now)

@@ -1,4 +1,5 @@
-{{define "drawer"}}<div id="drawer-root" class="sheet-root">
+{{define "drawer"}}<div id="drawer-root" class="sheet-root" data-job="{{.Job.ID}}">
+  <div id="drawer-poll" hidden hx-get="/jobs/{{pathEscape .Job.ID}}?tab={{.Tab}}" hx-trigger="every 2s, actionDone from:body" hx-target="#drawer-list" hx-select="#drawer-list" hx-select-oob="#drawer-head" hx-swap="outerHTML"></div>
   <header id="drawer-head" class="border-b border-base-content/15 px-6 pb-3 pt-4">
     <div class="flex flex-wrap items-center gap-1.5">
       <span class="font-mono text-xs opacity-70">{{.Job.ID}}</span>
@@ -20,21 +21,21 @@
   <div id="drawer-body" class="sheet-body" role="tabpanel">
     {{if eq .Tab "timeline"}}
       {{if .Activity}}
-      <ol id="timeline" class="activity" hx-get="/jobs/{{pathEscape .Job.ID}}?tab=timeline" hx-trigger="every 2s" hx-select="#timeline" hx-select-oob="#drawer-head" hx-swap="outerHTML">
+      <ol id="drawer-list" class="activity">
         {{range .Activity}}<li class="{{.Class}}"><time>{{.Time}}</time><span>{{.Text}}</span></li>{{end}}
       </ol>
-      {{else}}<p id="timeline" class="blank p-6" hx-get="/jobs/{{pathEscape .Job.ID}}?tab=timeline" hx-trigger="every 2s" hx-select="#timeline" hx-select-oob="#drawer-head" hx-swap="outerHTML">No activity yet.</p>{{end}}
+      {{else}}<p id="drawer-list" class="blank p-6">No activity yet.</p>{{end}}
     {{else}}
       <div class="split">
-        <nav class="side" aria-label="{{.Tab}}">
+        <nav id="drawer-list" class="side" aria-label="{{.Tab}}">
           {{if eq .Tab "docs"}}
-            {{range .Docs}}<button type="button" class="pick" aria-current="{{if eq .Path $.Current}}true{{else}}false{{end}}"{{if .Exists}} hx-get="/jobs/{{pathEscape $.Job.ID}}/doc?path={{queryEscape .Path}}" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin"{{else}} disabled{{end}}>{{.Name}}{{if not .Exists}}<small>not yet</small>{{end}}</button>{{end}}
+            {{range .Docs}}<button type="button" class="pick" data-pick="{{.Path}}" aria-current="{{if eq .Path $.Current}}true{{else}}false{{end}}"{{if .Exists}} hx-get="/jobs/{{pathEscape $.Job.ID}}/doc?path={{queryEscape .Path}}" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin"{{else}} disabled{{end}}>{{.Name}}{{if not .Exists}}<small>not yet</small>{{end}}</button>{{end}}
           {{else if eq .Tab "trips"}}
             {{range .Trips}}<h3>{{.Title}}</h3>
-              {{range .Files}}{{if .Path}}<button type="button" class="pick" aria-current="{{if eq .Path $.Current}}true{{else}}false{{end}}" hx-get="/jobs/{{pathEscape $.Job.ID}}/doc?path={{queryEscape .Path}}" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin">{{.Label}}{{if .Verdict}}<small class="verdict {{.Tone}}">{{.Verdict}}</small>{{end}}</button>{{else}}<button type="button" class="pick" disabled title="No file yet">{{.Label}}{{if .Verdict}}<small class="verdict {{.Tone}}">{{.Verdict}}</small>{{end}}</button>{{end}}{{end}}
+              {{range .Files}}{{if .Path}}<button type="button" class="pick" data-pick="{{.Path}}" aria-current="{{if eq .Path $.Current}}true{{else}}false{{end}}" hx-get="/jobs/{{pathEscape $.Job.ID}}/doc?path={{queryEscape .Path}}" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin">{{.Label}}{{if .Verdict}}<small class="verdict {{.Tone}}">{{.Verdict}}</small>{{end}}</button>{{else}}<button type="button" class="pick" disabled title="No file yet">{{.Label}}{{if .Verdict}}<small class="verdict {{.Tone}}">{{.Verdict}}</small>{{end}}</button>{{end}}{{end}}
             {{end}}
           {{else}}
-            {{range .Logs}}<button type="button" class="pick font-mono" aria-current="{{if eq .Name $.Current}}true{{else}}false{{end}}" hx-get="/jobs/{{pathEscape $.Job.ID}}/log?name={{queryEscape .Name}}&lines=500" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin">{{if .Running}}<span class="loading loading-spinner loading-xs text-info" title="Running" aria-label="running"></span>{{end}}{{.Name}}</button>{{end}}
+            {{range .Logs}}<button type="button" class="pick font-mono" data-pick="{{.Name}}" aria-current="{{if eq .Name $.Current}}true{{else}}false{{end}}" hx-get="/jobs/{{pathEscape $.Job.ID}}/log?name={{queryEscape .Name}}&lines=500" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin">{{if .Running}}<span class="loading loading-spinner loading-xs text-info" title="Running" aria-label="running"></span>{{end}}{{.Name}}</button>{{end}}
           {{end}}
         </nav>
         <div id="view" class="view" data-tab="{{.Tab}}">{{template "pane" .Pane}}</div>

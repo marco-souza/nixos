@@ -2,11 +2,13 @@ package dashboard
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -276,5 +278,84 @@ func TestDrawerTabsAndMissingJob(t *testing.T) {
 	}
 	if rec := f.do(t, http.MethodGet, "/jobs/"+jobID+"/log?name=builder-1", nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), "plain line") {
 		t.Errorf("log: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// save rewrites the fixture's job.
+func (f fixture) save(t *testing.T, mod func(*job.Job)) {
+	t.Helper()
+	p := job.NewPaths(f.repo, jobID)
+	j, err := job.Load(p.JobFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod(&j)
+	if err := job.Save(p.JobFile, &j, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBoardChips(t *testing.T) {
+	f := newFixture(t)
+	board := func() string { return f.do(t, http.MethodGet, "/board", nil).Body.String() }
+	// A review in progress: lenses in order, then the judge, pending while its stage runs.
+	f.save(t, func(j *job.Job) {
+		j.Stage, j.WaitingFor, j.Trip = job.StageBuildJudge, "", 1
+		j.Trips = []job.TripRecord{{Cycle: 1, Trip: 1, Reviews: map[string]string{"code": "CHANGES", "product": "PASS", "security": "ESCALATE"}}}
+	})
+	got := board()
+	for _, want := range []string{
+		`title="product: PASS">prod ✓`, `title="security: ESCALATE">sec !`, `title="code: CHANGES">code ✗`, `title="judge: pending">judge …`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("review chips lack %q", want)
+		}
+	}
+	if strings.Index(got, "prod ✓") > strings.Index(got, "sec !") || strings.Index(got, "sec !") > strings.Index(got, "code ✗") || strings.Index(got, "code ✗") > strings.Index(got, "judge …") {
+		t.Error("chips are not in lens order, judge last")
+	}
+	// Once validation has started its row replaces the review row.
+	f.save(t, func(j *job.Job) {
+		j.Stage = job.StageValidation
+		j.Trips[0].Validations = map[string]string{"user": "PASS", "capacity": "FAIL", "e2e": "pending"}
+	})
+	got = board()
+	for _, want := range []string{`title="capacity: FAIL">cap ✗`, `title="e2e: pending">e2e …`, `title="user: PASS">user ✓`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("validation chips lack %q", want)
+		}
+	}
+	if strings.Contains(got, "prod ✓") || strings.Index(got, "e2e …") > strings.Index(got, "user ✓") || strings.Index(got, "user ✓") > strings.Index(got, "cap ✗") {
+		t.Error("validation row is not alone and in validator order")
+	}
+	// Finished jobs show none.
+	f.save(t, func(j *job.Job) { j.Stage = job.StageDone })
+	if got = board(); strings.Contains(got, `class="chip`) {
+		t.Error("a done job shows chips")
+	}
+	f.save(t, func(j *job.Job) { j.Stage = job.StageDiscarded })
+	if got = f.do(t, http.MethodGet, "/board?discarded=1", nil).Body.String(); strings.Contains(got, `class="chip`) {
+		t.Error("a discarded job shows chips")
+	}
+}
+
+func TestDiscardConfirm(t *testing.T) {
+	f := newFixture(t)
+	confirm := func() string {
+		body := f.do(t, http.MethodGet, "/board", nil).Body.String()
+		m := regexp.MustCompile(`hx-confirm="([^"]*)"`).FindStringSubmatch(body)
+		if m == nil {
+			t.Fatalf("no discard confirm in the board:\n%s", body)
+		}
+		return html.UnescapeString(m[1])
+	}
+	want := "Discard " + jobID + "? This deletes feature/" + jobID + " and its worktree. The job folder stays."
+	if got := confirm(); got != want {
+		t.Errorf("without a PR: got %q, want %q", got, want)
+	}
+	f.save(t, func(j *job.Job) { j.PR = "https://github.com/acme/shop/pull/42" })
+	want = "Discard " + jobID + "? This closes PR #42 and deletes feature/" + jobID + " and its worktree. The job folder stays."
+	if got := confirm(); got != want {
+		t.Errorf("with a PR: got %q, want %q", got, want)
 	}
 }

@@ -164,6 +164,19 @@
 .verdict.success { color: var(--color-success); }
 .verdict.warning { color: var(--color-warning); }
 .verdict.error { color: var(--color-error); }
+.chip {
+  border: 1px solid color-mix(in oklab, currentColor 35%, transparent);
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: nowrap;
+}
+.chip.judge { font-weight: 700; }
+.chip.success { color: var(--color-success); }
+.chip.warning { color: var(--color-warning); }
+.chip.error { color: var(--color-error); }
+.chip.pending { opacity: 0.6; }
 .blank {
   font-size: 13.5px;
   opacity: 0.6;
@@ -220,6 +233,7 @@
 /* Rendered Markdown. */
 .md {
   max-width: 720px;
+  font-size: 14px;
   line-height: 1.62;
   overflow-wrap: anywhere;
 }
