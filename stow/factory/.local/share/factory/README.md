@@ -177,7 +177,7 @@ page, and a doc role should read a doc from the job folder.
 ## Development
 
 ```sh
-mise run check   # golangci-lint fmt --diff, go vet, golangci-lint run, go test -race ./...
+mise run check   # go mod tidy -diff, golangci-lint fmt --diff, go vet, golangci-lint run, go test -race ./...
 mise run demo    # seeded demo dashboard with fake deps, on localhost:8000
 mise run css     # rebuild internal/dashboard/static/app.css (tailwind + daisyUI)
 ```
@@ -201,7 +201,7 @@ Layout: `cmd/factory` is a thin `main` that calls `os.Exit(cli.Execute(...))`;
 everything else is under `internal/`.
 
 - **Dependencies**: cobra and goldmark only. Stdlib first.
-- **Dependency injection**: `app.Deps` (`internal/deps`, built by
+- **Dependency injection**: `deps.Deps` (`internal/deps`, built by
   `app.MakeDeps`) holds the runner, spawner, git, gh, roles, clock, logger and
   the path of the factory binary (`Self`). Tests swap them; `CommandFor`
   overrides the agent command line.
@@ -225,7 +225,8 @@ everything else is under `internal/`.
   those calls carry `//go:build unix`.
 - **Signals**: the CLI and `run --here` keep Go's defaults; only `dashboard`
   shuts down gracefully.
-- **Output**: human lines go to injected writers through `ui.Paint`, which
-  honours `NO_COLOR` and `FORCE_COLOR`. No `slog`.
+- **Output**: human lines go to injected writers through `ui.Paint` or
+  `ui.PaintTo`. Color has one rule, `tail.UseColor(w)`: `NO_COLOR` and
+  `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.
 - **Dashboard**: `html/template`, htmx, Tailwind and daisyUI, vendored and
   pinned; Markdown through goldmark without raw HTML.

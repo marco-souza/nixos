@@ -13,7 +13,7 @@ run = 'dir="${FACTORY_BIN_DIR:-$HOME/.local/bin}" && mkdir -p "$dir" && go build
 run = "tailwindcss -i internal/dashboard/web/app.css -o internal/dashboard/static/app.css --minify"
 
 [tasks.check]
-run = ["golangci-lint fmt --diff", "go vet ./...", "golangci-lint run ./...", "go test -race ./..."]
+run = ["go mod tidy -diff", "golangci-lint fmt --diff", "go vet ./...", "golangci-lint run ./...", "go test -race ./..."]
 
 [tasks.demo]
 run = "go run ./internal/testkit/demo"

@@ -60,7 +60,7 @@ Run what applies to the files you changed, from the checkout or worktree root:
 | any `.nix`                    | `nix fmt -- --check <files>` (nixpkgs-fmt; drop `--check` to fix)       |
 | `stow.sh`                     | `bash -n stow.sh`                                                        |
 | `stow/zsh/*`                  | `zsh -n <file>` (zsh syntax, so `bash -n` fails on it)                  |
-| `stow/factory/`               | `mise run check` in `stow/factory/.local/share/factory` (fmt, vet, lint, `go test -race`) |
+| `stow/factory/`               | `mise run check` in `stow/factory/.local/share/factory` (tidy, fmt, vet, lint, `go test -race`) |
 | `task-pipeline/`              | `bun test` in that folder                                                |
 | skills, agents, markdown      | No tooling. Reread the file and check its links, paths and names         |
 
