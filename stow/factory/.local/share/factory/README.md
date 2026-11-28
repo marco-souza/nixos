@@ -68,8 +68,9 @@ logs a heartbeat every 30 s (`… <job>: <role> running 2m30s, last: <tool>`).
 - `factory unblock <id> <decision>…`: settle what a failed or blocked step
   stopped on: the decision goes to `decision-<k>.md`, the step runs again with
   it, and every later agent reads it. Same cycle and trip
-- `factory run <id>`: (re)start the job's driver in the background and return;
-  retries a failed step
+- `factory run <id> [--inline]`: (re)start the job's driver in the background
+  and return; retries a failed step. `--inline` drives it in this terminal
+  instead
 - `factory discard <id> [--yes]`: close the PR, delete the branch, its proof
   branch and the worktree, and move the job folder to `.factory/archive/`, so
   the id is free again; asks first, and refuses without `--yes` when there is
