@@ -41,7 +41,7 @@ function setDrawer(open) {
   ov.classList.toggle('open', open)
   ov.inert = !open
   if (open) {
-    opener = { id: document.activeElement?.closest?.('[data-card]')?.id ?? '', job: $('drawer-root')?.dataset.job ?? '' }
+    opener = { id: document.activeElement?.closest?.('[data-card]')?.id ?? '', job: $('drawer-root')?.dataset.drawer ?? '' }
     ov.querySelector('.sheet-close').focus()
   } else {
     // The opener may have been replaced by a poll: go by its id now, else to the job's first card.
@@ -56,7 +56,7 @@ let opener = { id: '', job: '' }
 // ==== Polls: toasts on stage changes, notifications, the sync dot ====
 
 function scan() {
-  for (const el of document.querySelectorAll('[data-job]')) {
+  for (const el of document.querySelectorAll('#board [data-job]')) {
     const id = el.dataset.job
     const stage = el.dataset.stage
     const needs = el.dataset.needs === '1'

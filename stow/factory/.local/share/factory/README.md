@@ -230,3 +230,8 @@ everything else is under `internal/`.
   `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.
 - **Dashboard**: `html/template`, htmx, Tailwind and daisyUI, vendored and
   pinned; Markdown through goldmark without raw HTML.
+  A polled fragment carries a `sig`, a hash of the data it shows, and the
+  same `sig` gets a 204, so htmx swaps nothing and focus and scroll stay.
+  Every focusable control in a polled region has an id unique in the page,
+  so htmx restores focus after a swap. A poll list swaps its children, never
+  its scroller. Small labels such as verdict chips are daisyUI badges.

@@ -68,6 +68,10 @@ func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) boardHandler(w http.ResponseWriter, r *http.Request) {
 	b := s.buildBoard(showDiscarded(r))
+	if sig := r.URL.Query().Get("sig"); sig != "" && sig == b.Sig {
+		w.WriteHeader(http.StatusNoContent) // htmx swaps nothing: focus and scroll stay
+		return
+	}
 	b.OOB = true
 	s.render(w, "board", b)
 }
@@ -143,7 +147,11 @@ type drawerView struct {
 	Trips    []tripGroup
 	Logs     []logItem
 	Current  string
-	Pane     pane
+	Pane     pane `json:"-"`
+	// OOB marks a poll's answer, which brings #drawer-head back with the new
+	// Sig. It and Sig stay out of the hash.
+	OOB bool   `json:"-"`
+	Sig string `json:"-"`
 }
 
 var failLine = regexp.MustCompile(`failed|timed out|exited with code|was not written|✗`)
@@ -162,15 +170,30 @@ func (s *Server) drawer(w http.ResponseWriter, r *http.Request) {
 		tab = "timeline"
 	}
 	d := drawerView{Job: s.view(j, s.deps.Now()), Tab: tab, Tabs: tabs, Current: r.URL.Query().Get("pick")}
+	var fill func()
 	switch tab {
 	case "timeline":
 		d.Activity = activity(paths.ActivityLog)
 	case "docs":
-		s.docsTab(&d, j, paths)
+		fill = s.docsTab(&d, j, paths)
 	case "trips":
-		s.tripsTab(&d, j, paths)
+		fill = s.tripsTab(&d, j, paths)
 	case "logs":
-		s.logsTab(&d, j, paths)
+		fill = s.logsTab(&d, j)
+	}
+	d.Sig = sigOf(d)
+	// A poll carries the last sig: it gets the header and the list, or 204.
+	if sig, poll := r.URL.Query()["sig"]; poll {
+		if len(sig) > 0 && sig[0] == d.Sig {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		d.OOB = true
+		s.render(w, "drawer-poll", d)
+		return
+	}
+	if fill != nil {
+		fill()
 	}
 	s.render(w, "drawer", d)
 }
@@ -200,7 +223,8 @@ func activity(file string) []activityLine {
 	return out
 }
 
-func (s *Server) docsTab(d *drawerView, j job.Job, p job.Paths) {
+// docsTab lists the docs and returns what fills the pane.
+func (s *Server) docsTab(d *drawerView, j job.Job, p job.Paths) func() {
 	var written []string
 	for _, k := range job.DocKinds {
 		rel := "docs/" + k + ".md"
@@ -213,7 +237,8 @@ func (s *Server) docsTab(d *drawerView, j job.Job, p job.Paths) {
 	if d.Current == "" && len(written) > 0 {
 		d.Current = written[len(written)-1]
 	}
-	s.openPane(d, j, "No docs yet.", len(written) > 0 || d.Current != "")
+	found := len(written) > 0 || d.Current != ""
+	return func() { s.openPane(d, j, "No docs yet.", found) }
 }
 
 var tripFileRe = regexp.MustCompile(`^(review|validation)-(.+)\.md$`)
@@ -240,7 +265,8 @@ var tones = map[string]string{
 	"FAIL": "error", "ESCALATE": "error",
 }
 
-func (s *Server) tripsTab(d *drawerView, j job.Job, p job.Paths) {
+// tripsTab lists the trips and returns what fills the pane.
+func (s *Server) tripsTab(d *drawerView, j job.Job, p job.Paths) func() {
 	var all []string
 	var firstJudge string
 	n := len(j.Trips)
@@ -388,10 +414,13 @@ func (s *Server) tripsTab(d *drawerView, j job.Job, p job.Paths) {
 			d.Current = all[0]
 		}
 	}
-	s.openPane(d, j, "No trips yet.", len(all) > 0 || d.Current != "")
+	found := len(all) > 0 || d.Current != ""
+	return func() { s.openPane(d, j, "No trips yet.", found) }
 }
 
-func (s *Server) logsTab(d *drawerView, j job.Job, p job.Paths) {
+// logsTab lists the logs and returns what fills the pane.
+func (s *Server) logsTab(d *drawerView, j job.Job) func() {
+	p := job.NewPaths(s.repo, j.ID)
 	running := map[string]bool{}
 	for _, w := range j.Running {
 		running[w] = true
@@ -402,11 +431,13 @@ func (s *Server) logsTab(d *drawerView, j job.Job, p job.Paths) {
 	if d.Current == "" && len(d.Logs) > 0 {
 		d.Current = d.Logs[0].Name
 	}
-	if d.Current == "" {
-		d.Pane = pane{ID: "view", Missing: "No agent logs yet."}
-		return
+	return func() {
+		if d.Current == "" {
+			d.Pane = pane{ID: "view", Missing: "No agent logs yet."}
+			return
+		}
+		d.Pane = s.logPane(j.ID, d.Current)
 	}
-	d.Pane = s.logPane(j.ID, d.Current)
 }
 
 var windowSuffix = regexp.MustCompile(`^(.*)-1$`)

@@ -1,6 +1,9 @@
 package dashboard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"maps"
@@ -92,8 +95,9 @@ type chipRow struct {
 
 // chip is one verdict. Judge marks the judge's own.
 type chip struct {
-	Name, Text, Verdict, Mark, Tone string
-	Judge                           bool
+	Name, Text, Verdict, Mark string
+	// Class is the daisyUI badge classes, written out in full for Tailwind.
+	Class string
 }
 
 var (
@@ -106,6 +110,13 @@ var (
 
 const pendingVerdict = "pending"
 
+// badgeClass is the badge of a verdict tone.
+var badgeClass = map[string]string{
+	"success": "badge badge-sm badge-soft badge-success",
+	"warning": "badge badge-sm badge-soft badge-warning",
+	"error":   "badge badge-sm badge-soft badge-error",
+}
+
 func newChip(name, verdict string, judge bool) chip {
 	mark, ok := verdictMark[verdict]
 	if !ok {
@@ -115,11 +126,17 @@ func newChip(name, verdict string, judge bool) chip {
 	if short, ok := shortNames[name]; ok {
 		text = short
 	}
-	tone := tones[verdict]
-	if verdict == pendingVerdict {
-		tone = pendingVerdict
+	class, ok := badgeClass[tones[verdict]]
+	switch {
+	case verdict == pendingVerdict:
+		class = "badge badge-sm badge-dash"
+	case !ok:
+		class = "badge badge-sm badge-soft badge-ghost"
 	}
-	return chip{Name: name, Text: text, Verdict: verdict, Mark: mark, Tone: tone, Judge: judge}
+	if judge {
+		class += " font-bold"
+	}
+	return chip{Name: name, Text: text, Verdict: verdict, Mark: mark, Class: class}
 }
 
 // chipsOf is the verdict chips of the current trip's latest phase: the
@@ -176,8 +193,21 @@ type boardView struct {
 	Running, Done int
 	ShowDiscarded bool
 	Empty         bool
-	// OOB asks htmx to swap the header counts and the title along.
-	OOB bool
+	// OOB asks htmx to swap the header counts and the title along. It and
+	// Sig stay out of the hash, so a full render and a poll agree.
+	OOB bool   `json:"-"`
+	Sig string `json:"-"`
+}
+
+// sigOf is a short hash of v, the data a fragment shows. A poll that sends
+// it back and gets the same answer is told 204.
+func sigOf(v any) string {
+	data, err := json.Marshal(v)
+	if err != nil {
+		panic(err) // plain data: a programming error
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:6])
 }
 
 func (b boardView) NeedsCount() int { return len(b.Needs) }
@@ -215,6 +245,7 @@ func (s *Server) buildBoard(showDiscarded bool) boardView {
 	for _, j := range waiting {
 		b.Needs = append(b.Needs, s.view(j, now))
 	}
+	b.Sig = sigOf(b)
 	return b
 }
 
