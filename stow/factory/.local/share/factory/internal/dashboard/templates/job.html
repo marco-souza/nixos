@@ -1,0 +1,56 @@
+{{define "ticket"}}
+<article id="t-{{.ID}}" tabindex="0" class="ticket card border border-warning/70 bg-base-100 shadow k-{{.Kind}}" data-card="{{.ID}}" data-job="{{.ID}}" data-stage="{{.Stage}}" data-needs="1" data-title="{{.Title}}" data-open="/jobs/{{pathEscape .ID}}?tab=timeline" aria-label="{{.ID}}: {{.Title}}">
+  <div class="card-body gap-2 p-4">
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="font-mono text-xs opacity-70">{{.ID}}</span>
+      {{range .Badges}}<span class="badge badge-ghost badge-sm">{{.}}</span>{{end}}
+      <span class="badge badge-warning badge-soft badge-sm ml-auto" title="Waiting since {{.WaitedAt}}">{{.Waited}} waiting</span>
+    </div>
+    <h3 class="font-semibold leading-snug [overflow-wrap:anywhere]">{{.Title}}{{if .More}} <span class="text-xs font-normal opacity-60">+{{.More}} more</span>{{end}}</h3>
+    {{if .See}}<p class="text-xs opacity-60">{{.See}}</p>{{end}}
+    <p class="text-sm opacity-70">{{.Feature}}</p>
+    {{if .Step}}<p class="text-xs opacity-60">Stopped at <b>{{.Step}}</b></p>{{end}}
+    {{if .Detail}}<details id="why-{{.ID}}" class="text-sm"><summary class="cursor-pointer text-xs opacity-80">details</summary><pre class="mt-2 max-h-64 overflow-auto rounded-box bg-base-300 p-2 text-xs whitespace-pre-wrap [overflow-wrap:anywhere]">{{.Detail}}</pre></details>{{end}}
+    {{template "actions" (actions . "t")}}
+    {{if .Hint}}<p class="text-xs opacity-60 [overflow-wrap:anywhere]">Or run {{range .Hint}}{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
+  </div>
+</article>
+{{end}}
+
+{{define "actions"}}{{with .Job}}
+<div class="flex flex-wrap items-center gap-2">
+  {{range .Actions}}{{if eq . "approve"}}<button type="button" class="btn btn-sm {{if eq $.Job.Kind "env"}}btn-outline{{else}}btn-primary{{end}}" data-action="approve" hx-post="/jobs/{{pathEscape $.Job.ID}}/approve" hx-disabled-elt="this">Approve</button>
+  {{else if eq . "retry"}}<button type="button" class="btn btn-sm btn-primary" data-action="retry" hx-post="/jobs/{{pathEscape $.Job.ID}}/retry" hx-disabled-elt="this">Retry</button>
+  {{else if eq . "discard"}}<button type="button" class="btn btn-sm btn-outline btn-error" data-action="discard" hx-post="/jobs/{{pathEscape $.Job.ID}}/discard" hx-confirm="Discard {{$.Job.ID}}? {{if $.Job.PRNumber}}This closes the PR and deletes the branch and its worktree.{{end}}" hx-disabled-elt="this">Discard</button>
+  {{else if eq . "pr"}}<a class="btn btn-sm" href="{{$.Job.PR}}" target="_blank" rel="noopener noreferrer">Open PR</a>
+  {{else if eq . "why"}}<button type="button" class="btn btn-sm btn-ghost text-info" hx-get="/jobs/{{pathEscape $.Job.ID}}?tab={{$.Job.WhyTab}}&pick={{queryEscape $.Job.WhyAt}}" hx-target="#drawer" hx-indicator="#drawer-spin">Read why</button>
+  {{else if eq . "logs"}}<button type="button" class="btn btn-sm btn-ghost text-info" hx-get="/jobs/{{pathEscape $.Job.ID}}?tab=logs" hx-target="#drawer" hx-indicator="#drawer-spin">Open logs</button>
+  {{end}}{{end}}
+</div>
+{{if .Has "feedback"}}
+<form class="mt-1" hx-post="/jobs/{{pathEscape .ID}}/feedback" hx-disabled-elt="find button">
+  <label class="sr-only" for="{{$.Prefix}}-fb-{{.ID}}">Feedback for {{.ID}}</label>
+  <textarea id="{{$.Prefix}}-fb-{{.ID}}" name="note" rows="2" class="textarea textarea-sm w-full" placeholder="What should change? New PR comments are sent along." hx-preserve></textarea>
+  <div class="mt-2 flex items-center gap-2">
+    <button type="submit" class="btn btn-sm btn-primary" data-action="feedback">Send feedback</button>
+    <span class="ml-auto text-xs opacity-60"><span class="mod">⌘</span>↵ sends</span>
+  </div>
+</form>
+{{end}}
+{{end}}{{end}}
+
+{{define "card"}}
+<article id="c-{{.ID}}" tabindex="0" class="card border border-base-content/15 bg-base-100 shadow-sm{{if .Final}} card-final{{end}}" data-card="{{.ID}}" data-job="{{.ID}}" data-stage="{{.Stage}}" data-open="/jobs/{{pathEscape .ID}}?tab=timeline" aria-label="{{.ID}}: {{.Feature}}">
+  <div class="card-body gap-1.5 p-3">
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="font-mono text-xs opacity-70 [overflow-wrap:anywhere]">{{.ID}}</span>
+      {{range .Badges}}<span class="badge badge-ghost badge-sm">{{.}}</span>{{end}}
+      <span class="ml-auto text-xs opacity-60" title="Last update">{{.Ago}}</span>
+    </div>
+    <p class="text-sm font-semibold leading-snug [overflow-wrap:anywhere]{{if .Discarded}} line-through opacity-60{{end}}">{{if .Feature}}{{.Feature}}{{else}}No feature text{{end}}</p>
+    {{if .Note}}<p class="text-xs opacity-70">{{.Note}}</p>{{else if .Step}}<p class="text-xs opacity-80"><b>{{.Step}}</b></p>{{end}}
+    {{if .Running}}<div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-info" aria-label="Running agents">{{range .Running}}<span class="inline-flex items-center gap-1 font-mono"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{{.}}</span>{{end}}</div>{{end}}
+    {{if or .PR .QAURL}}<div class="flex flex-wrap gap-x-3 text-xs">{{if .PR}}<a class="link" href="{{.PR}}" target="_blank" rel="noopener noreferrer">PR {{.PRNumber}}</a>{{end}}{{if .QAURL}}<a class="link" href="{{.QAURL}}" target="_blank" rel="noopener noreferrer">QA env</a>{{end}}</div>{{end}}
+  </div>
+</article>
+{{end}}

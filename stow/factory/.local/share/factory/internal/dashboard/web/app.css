@@ -1,0 +1,269 @@
+@import "tailwindcss";
+@plugin "./daisyui.mjs" {
+  themes: dark --default;
+}
+@source "../templates";
+@source "../*.go";
+@source "../static/app.js";
+
+/* htmx would inject these inline, which the CSP blocks: see the htmx-config
+   meta tag, includeIndicatorStyles is off. */
+.htmx-indicator {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.htmx-request .htmx-indicator,
+.htmx-request.htmx-indicator {
+  opacity: 1;
+}
+
+[data-card] {
+  cursor: pointer;
+}
+[data-card]:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 3px;
+}
+.card-final {
+  box-shadow: none;
+}
+.ticket.k-grill { border-color: var(--color-secondary); }
+.ticket.k-review { border-color: var(--color-success); }
+.ticket.k-env { border-color: var(--color-warning); }
+.ticket.k-failure { border-color: var(--color-error); }
+
+.col-head {
+  border-top: 3px solid var(--color-base-content);
+}
+.col-Discovery { border-color: var(--color-secondary); }
+.col-Building { border-color: var(--color-info); }
+.col-Validation { border-color: var(--color-success); }
+.col-Deploy { border-color: var(--color-primary); }
+.col-Done { border-color: color-mix(in oklab, var(--color-base-content) 40%, transparent); }
+
+/* The drawer slides in from the right over a scrim. */
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  visibility: hidden;
+  transition: visibility 0s 0.22s;
+}
+.overlay.open {
+  visibility: visible;
+  transition: none;
+}
+.scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(5 6 10 / 0.55);
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+.overlay.open .scrim {
+  opacity: 1;
+}
+.sheet {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(940px, 100vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--color-base-100);
+  border-left: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+  box-shadow: 0 20px 60px -20px rgb(0 0 0 / 0.7);
+  transform: translateX(100%);
+  transition: transform 0.22s ease;
+}
+.overlay.open .sheet {
+  transform: none;
+}
+.sheet-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 2;
+}
+.sheet-spin {
+  position: absolute;
+  top: 20px;
+  right: 60px;
+  z-index: 2;
+}
+.sheet-content,
+.sheet-root {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+.sheet-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+.split {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
+}
+.side {
+  overflow-y: auto;
+  padding: 14px 10px 24px;
+  border-right: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+}
+.side h3 {
+  margin: 14px 8px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  opacity: 0.55;
+}
+.side h3:first-child {
+  margin-top: 0;
+}
+.view {
+  overflow-y: auto;
+  padding: 20px 28px 60px;
+  min-width: 0;
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  opacity: 0.8;
+}
+.pick:hover:not(:disabled) {
+  background: var(--color-base-200);
+  opacity: 1;
+}
+.pick[aria-current="true"] {
+  background: var(--color-base-300);
+  opacity: 1;
+  box-shadow: inset 2px 0 0 var(--color-base-content);
+}
+.pick:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.pick small {
+  margin-left: auto;
+  font-size: 11.5px;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+.verdict.success { color: var(--color-success); }
+.verdict.warning { color: var(--color-warning); }
+.verdict.error { color: var(--color-error); }
+.blank {
+  font-size: 13.5px;
+  opacity: 0.6;
+}
+
+.activity {
+  list-style: none;
+  margin: 0;
+  padding: 16px 24px 48px;
+}
+.activity li {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 13px;
+  opacity: 0.75;
+}
+.activity time {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  opacity: 0.7;
+}
+.activity span {
+  overflow-wrap: anywhere;
+}
+.activity li.stage {
+  margin: 3px -10px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  opacity: 1;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--color-info) 10%, transparent);
+}
+.activity li.fail {
+  color: var(--color-error);
+  opacity: 1;
+}
+
+.log {
+  font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.log > div {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 1px 0;
+}
+.log .tool { opacity: 0.7; }
+.log .tool b { color: var(--color-info); font-weight: 600; }
+.log .err { color: var(--color-error); }
+.log .ok { color: var(--color-success); }
+.log .text { margin: 6px 0; }
+
+/* Rendered Markdown. */
+.md {
+  max-width: 720px;
+  line-height: 1.62;
+  overflow-wrap: anywhere;
+}
+.md > :first-child { margin-top: 0; }
+.md h1, .md h2, .md h3, .md h4 { line-height: 1.3; margin: 1.5em 0 0.5em; font-weight: 700; }
+.md h1 { font-size: 20px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 14.5px; }
+.md h4 { font-size: 14px; opacity: 0.7; }
+.md p, .md ul, .md ol, .md blockquote, .md pre, .md table { margin: 0 0 0.9em; }
+.md ul { list-style: disc; padding-left: 1.4em; }
+.md ol { list-style: decimal; padding-left: 1.4em; }
+.md li { margin: 0.2em 0; }
+.md a { color: var(--color-info); text-decoration: underline; text-underline-offset: 3px; }
+.md code { font-size: 12.5px; background: var(--color-base-300); padding: 0 4px; border-radius: 4px; }
+.md pre { background: var(--color-base-300); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; overflow-wrap: normal; }
+.md blockquote { border-left: 3px solid color-mix(in oklab, var(--color-base-content) 30%, transparent); padding-left: 12px; opacity: 0.8; }
+.md hr { border: 0; border-top: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent); margin: 1.4em 0; }
+.md table { border-collapse: collapse; font-size: 13px; display: block; overflow-x: auto; max-width: 100%; }
+.md th, .md td { border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent); padding: 5px 9px; text-align: left; vertical-align: top; }
+.md th { background: var(--color-base-200); }
+.md img { max-width: 100%; border-radius: 6px; }
+.md input[type="checkbox"] { margin-right: 0.5em; }
+
+@media (max-width: 700px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .side {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 8px;
+    border-right: 0;
+    border-bottom: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent);
+  }
+  .side h3 { display: none; }
+  .side .pick { width: auto; flex: none; white-space: nowrap; }
+  .view { padding: 16px 16px 48px; }
+  .activity { padding: 12px 16px 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sheet, .scrim, .overlay { transition: none; }
+}

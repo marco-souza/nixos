@@ -256,3 +256,31 @@ func ProofCoverage(criteria []int, proofFiles []string) []int {
 	}
 	return missing
 }
+
+// StepLabel is the job's current step with its verdict counter, as
+// `review (3/5)`. It is "" when the stage is not a step, such as done.
+func StepLabel(j job.Job) string {
+	current := j.Stage
+	if j.Stage == job.StageNeedsHuman {
+		current = j.ResumeStage
+	}
+	i := slices.IndexFunc(Steps(j), func(s Step) bool { return s.Stage == current })
+	if i < 0 {
+		return ""
+	}
+	return Steps(j)[i].Label + stepCounter(j, current)
+}
+
+// GroupOf is the pipeline group (a board column) of the job's current step;
+// "" when the stage is not a step.
+func GroupOf(j job.Job) string {
+	current := j.Stage
+	if j.Stage == job.StageNeedsHuman {
+		current = j.ResumeStage
+	}
+	i := slices.IndexFunc(Steps(j), func(s Step) bool { return s.Stage == current })
+	if i < 0 {
+		return ""
+	}
+	return Steps(j)[i].Group
+}

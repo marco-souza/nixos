@@ -79,6 +79,21 @@ func detectFormat(text string) config.Harness {
 	return config.Claude
 }
 
+var ansi = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// FormatLog is the lines an agent log shows, through one formatter of its own
+// and with ANSI escapes stripped.
+func FormatLog(text string, width int) []string {
+	format := tail.NewFormatter(detectFormat(text), width)
+	var out []string
+	for line := range strings.SplitSeq(text, "\n") {
+		if f, ok := format(strings.TrimSuffix(line, "\r")); ok {
+			out = append(out, ansi.ReplaceAllString(f, ""))
+		}
+	}
+	return out
+}
+
 // Logs writes the last lines of an agent's log through one formatter of its
 // own; follow keeps going until the agent is done.
 func Logs(ctx context.Context, repo, id, role string, follow bool, out io.Writer, d deps.Deps) error {

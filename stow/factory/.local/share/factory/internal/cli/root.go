@@ -41,7 +41,7 @@ func newRoot(stdout, stderr io.Writer) *cobra.Command {
 	root.PersistentFlags().String("repo", "", "the repo to work on (default: the current one)")
 	root.AddCommand(
 		newNewCmd(), newAnswerCmd(), newStatusCmd(), newLogsCmd(), newApproveCmd(), newFeedbackCmd(),
-		newUnblockCmd(), newRunCmd(), newDiscardCmd(), newTailCmd(),
+		newUnblockCmd(), newRunCmd(), newDiscardCmd(), newDashboardCmd(), newTailCmd(),
 	)
 	return root
 }
