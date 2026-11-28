@@ -63,6 +63,18 @@ job folder) sent the branch back with 14 findings and no product question,
 so the requirements and design stand. T11 to T13 fix the findings on the Go
 code as it is now and retake the stale proof.
 
+Revision, trip 3: T11 to T13 are built (`12bd145`..`c1c4fbd`). The build
+judge (`trip-2/build-judge.md` in the job folder) sent the branch back with
+5 findings and no product question, so the requirements and design stand.
+Two of T12's fixes caused regressions: the `data-job` on the drawer root
+makes `scan()` fire false toasts and notifications, and both 2 s polls
+replace unchanged regions, which drops focus and scroll. Two tests are
+weaker than their criteria, the verdict chips are a second pill style next
+to daisyUI's `badge`, and the proof of criteria 15 to 17 is incomplete and
+shows the false toasts. T14 and T15 fix the code as it is now. T16 retakes
+the dashboard proof. Criteria 15, 16, 17, 25 and 27 change; no number
+moves.
+
 ## Requirements
 
 1. The branch contains `origin/main` at `f7fb2cf` (T1 merges it; the later
@@ -277,14 +289,18 @@ code as it is now and retake the stale proof.
       the build judge; once validation has started, a `validation` row with
       the validators in `config.KnownValidators` order, then the validation
       judge. A judge whose stage is running shows `pending`. Done and
-      discarded cards show no chips;
+      discarded cards show no chips. Chips are daisyUI badges, the same
+      shape and size as the card's other badges: soft in the verdict's
+      tone, a dashed border (`badge-dash`) while pending, bold for the
+      judge;
     - discarded jobs after "Show discarded" is turned on.
-    `go test -race -v -run TestBoardChips ./internal/dashboard/` passes too.
+    `go test -race -v -run TestBoardChips ./internal/dashboard/` passes too,
+    and `grep -n '\.chip' internal/dashboard/web/app.css` prints nothing.
     Proof: screenshot of the demo page with chips on a review card and a
-    validation card; screenshot with "Show discarded" on and a failure
-    ticket's details open; screenshots of the drawer after "Read why" and
-    after "Open logs", each followed by a tab click; output of the test
-    command
+    validation card, next to the card's other badges; screenshot with
+    "Show discarded" on and a failure ticket's details open; screenshots of
+    the drawer after "Read why" and after "Open logs", each followed by a
+    tab click; output of the test command and of the `grep`
 16. The job drawer has Timeline, Docs, Trips and Logs. Check: in the demo,
     click a card (or select it and press Enter):
     - Timeline lists activity lines;
@@ -301,14 +317,26 @@ code as it is now and retake the stale proof.
       and the active tab's list: a doc written into the open job's `docs/`
       turns from "not yet" to present on Docs, and a new agent log shows in
       the Logs picker, while the picked item and the open view stay;
+    - a poll that finds nothing changed answers `204 No Content` and leaves
+      the page alone: while the open job isn't moving, the network list
+      shows the `/board?sig=…` and `/jobs/…&sig=…` polls answered 204;
+    - a poll that does change something leaves focus where it was, on a
+      side-list pick, the header's Approve or a ticket's Read why, and the
+      side list keeps its scroll: at 390 px wide, the Trips strip scrolled
+      sideways stays scrolled;
     - Approve or Feedback sent from the drawer updates its header at once;
     - after the drawer closes, the page makes no more `/jobs/` requests;
     - the browser console shows no CSP error while tabs load.
+    `go test -race -v -run 'TestPollSig|TestControlIDs' ./internal/dashboard/`
+    passes too.
     Proof: one screenshot per tab; screenshots of Docs before and after a
     doc is written into the open job's `docs/`, of the drawer header before
-    and after Approve inside it, of the focused tab after ←/→, and of the
-    focused card after Esc following a poll; the browser's network request
-    list after the drawer closes
+    and after Approve inside it, of the focused tab after ←/→, of the
+    focused card after Esc following a poll, of focus on a pick and on the
+    header's Approve after a poll that changed the drawer, and at 390 px of
+    the Trips strip scrolled sideways before and after such a poll; the
+    browser's network request list showing 204 polls, and after the drawer
+    closes; output of the test command
 17. Actions, toasts, shortcuts and live refresh work. Check: in the demo:
     - Approve on a review ticket removes it from "Needs you" without a page
       reload;
@@ -320,18 +348,24 @@ code as it is now and retake the stale proof.
       for one without;
     - an action the server refuses (for example approving a job that isn't
       waiting) shows a toast with the server's message;
-    - a stage change between polls shows a `<id>: <from> → <to>` toast;
+    - a stage change between polls shows a `<id>: <from> → <to>` toast, and
+      nothing else does: with a drawer open for 10 s on a waiting job, no
+      stage change and notifications allowed, no toast and no browser
+      notification appear;
     - `j`/`k` move the selection, `a` approves, `f` focuses feedback, `?`
       opens help, Esc closes it, and keys are ignored while typing;
     - the help's "Send the feedback" row shows `⌘` on macOS and `Ctrl`
       elsewhere, like the feedback boxes.
     `go test -race -v -run TestDiscardConfirm ./internal/dashboard/` passes
-    too.
+    too, and `grep -n 'data-job' internal/dashboard/templates/drawer.html`
+    prints nothing.
     Proof: screenshots of the board before and after Approve, the error
-    toast, the stage-change toast, and the help dialog on macOS and with
-    `navigator.platform` set to a Linux value; the Discard confirm text for
-    a job with and without a PR (screenshot, or the dialog message as the
-    browser tool reports it); output of the test command
+    toast, the stage-change toast, the drawer open for 10 s on a waiting
+    job with no toast, and the help dialog on macOS and with
+    `navigator.platform` set to a Linux value; the count of browser
+    notifications in those 10 s (0); the Discard confirm text for a job
+    with and without a PR (screenshot, or the dialog message as the browser
+    tool reports it); output of the test command and of the `grep`
 18. No TypeScript or Bun file is left in the factory package. Check:
     `git ls-files stow/factory | grep -E '\.ts$|(^|/)(package\.json|bun\.lock|tsconfig\.json)$|^stow/factory/\.local/bin/'`
     prints nothing.
@@ -414,8 +448,9 @@ code as it is now and retake the stale proof.
     passes cases where:
     - no `job.json` gives a `*machine.CommandError` reading
       `no job <id> (see: factory status)`;
-    - a `.factory.json` with an unknown key gives the config error, naming
-      the file and the key, with no `no job` in it;
+    - a `.factory.json` with an unknown key gives the config error, with no
+      `no job` in it; the test asserts that the message holds both the
+      file's path and the key;
     - a `job.json` with `"version": 2` gives the job load error, with no
       `no job` in it.
     Proof: output of that command
@@ -434,12 +469,15 @@ code as it is now and retake the stale proof.
       `NO_COLOR` set to `1` or to an empty string gives none; a
       non-terminal with `FORCE_COLOR=1` gives color, even with
       `NO_COLOR=1`; `FORCE_COLOR=0` forces nothing (color on a terminal,
-      none elsewhere);
+      none elsewhere). Each row sets the variables itself, read through the
+      same lookup `UseColor` uses, so the empty-`NO_COLOR` row fails if the
+      rule reads `NO_COLOR` as `os.Getenv("NO_COLOR") != ""`;
     - `grep -rn -E 'func (paint|useColor|isTerminal)\b' internal/cli`
       prints nothing;
     - `grep -rn ModeCharDevice internal --include='*.go'` prints one line,
       in `internal/tail`.
-    Proof: output of the test command and of the two `grep` commands
+    Proof: output of the test command, of the two `grep` commands and of
+    `grep -n NO_COLOR internal/tail/tail_test.go`
 28. Each domain list is defined once, and dead code is gone. Check, in the
     module folder:
     - `grep -rn -E '\b(docKinds|lenses|validators|harnesses) *=' internal --include='*.go' | grep -v _test.go`
@@ -476,6 +514,14 @@ code as it is now and retake the stale proof.
 - `golang.org/x/text` for `Slugify`, or any other new dependency.
 - A poll per drawer tab, or a JSON endpoint, for the drawer refresh.
 - A ←/→ row in the help dialog: the reference's help has none.
+- idiomorph or any other new vendored library, and focus or scroll code
+  per control in `app.js`. The poll fix is the `sig` rule, ids and child
+  swaps (T15).
+- A `sig` on the log view's own follow poll.
+- The notes the trip-2 build judge dismissed (its `## Dismissed`): the
+  repeated summary line in `driver.log`, the two ANSI wrappers, focus after
+  the feedback box goes away, a toast over the drawer's ✕, and the trip-1
+  carry-overs.
 
 ## Assumptions
 
@@ -537,6 +583,32 @@ code as it is now and retake the stale proof.
 - [impl] `hx-disinherit="hx-swap"` on `#board` fixes "Read why" and "Open
   logs" at the cause: the board's `outerHTML` swap no longer reaches the
   controls inside it.
+- [impl] Polls skip unchanged answers with a `sig`: a short hash of the
+  data a polled fragment shows. The poll sends it back, and the server
+  answers `204 No Content` while it still matches. htmx 2 swaps nothing on
+  a 204 by default. This is the server-side form of the reference's
+  `cached()` and `drawer.sig` (`dashboard.html:1081`, `:1329`) and needs no
+  new library. idiomorph would be a new vendored dependency nobody
+  approved.
+- [impl] When a poll does change something, focus comes back through
+  htmx's own restore by `id`, so every focusable control in a polled
+  region gets an id unique in the page. Ids reuse the `actions` template's
+  `t`/`d` prefix, plus `c` for cards.
+- [impl] The drawer poll replaces only the children of `#drawer-list`, so
+  the scrolling element stays and keeps its offsets without JS.
+- [impl] A drawer GET that carries `sig` is a poll: it builds the header
+  and the list, never the pane. The log view keeps its own follow poll.
+- [impl] The drawer root names its job in `data-drawer`, and `scan()`
+  reads only `#board [data-job]`, so only cards and tickets count as jobs.
+- [impl] Chips are `badge badge-sm badge-soft` in the existing verdict
+  tones, like the card's "waiting" badge. Pending is `badge-dash`, which
+  stands in for the reference's dashed border. The judge's chip is
+  `font-bold`.
+- [impl] `colorRule` takes the environment lookup, so the table tests the
+  step from the environment to the rule. `UseColor` passes `os.LookupEnv`.
+- [impl] The dashboard proof is its own task (T16). T15's fixes plus about
+  twenty screenshots don't fit one builder's 30-minute window. A second
+  builder also checks the fixes in the browser on the way.
 
 ## Tasks
 
@@ -1108,14 +1180,190 @@ code as it is now and retake the stale proof.
     Retake the proof of criteria 2, 22 and 23, replacing the stale files.
 - Done when: acceptance criteria 2, 22, 23
 
+### T14: Make the color and grill-error tests prove their criteria
+- Specialist: backend
+- Files: `internal/tail/tail.go`, `internal/tail/tail_test.go`,
+  `internal/driver/driver_test.go`
+- Pattern: output: the one color rule, `tail.UseColor` in
+  `internal/tail/tail.go`; tests: stdlib table tests as in
+  `internal/machine/machine_test.go`
+- Does:
+  - Trip-2 build judge finding 3, `TestUseColor`
+    (`internal/tail/tail_test.go:143-144`, `internal/tail/tail.go:31-45`):
+    - the pure helper reads the environment itself:
+      `colorRule(lookup func(string) (string, bool), terminal bool) bool`.
+      `UseColor` passes `os.LookupEnv`. The rule stays as in Assumptions;
+    - each table row gives its variables as a map, read through a lookup
+      over that map, plus whether the writer is a terminal. Cover the rows
+      of criterion 27, including `NO_COLOR` set to `""` on a terminal (no
+      color) and `FORCE_COLOR=0` with `NO_COLOR=""` on a terminal (no
+      color);
+    - confirm that the empty-`NO_COLOR` row fails when the helper reads
+      `NO_COLOR` as a non-empty value. Try it locally, then restore the
+      code. Don't commit the mutation.
+  - Finding 3, `TestGrillTurnErrors`
+    (`internal/driver/driver_test.go:199-202`): the config case asserts
+    that the error holds both `filepath.Join(repo, ".factory.json")` and
+    `unknown field "nope"`, and no `no job`.
+  - `mise run check` in the module folder must pass. Retake the proof of
+    criteria 25 and 27, replacing the stale files.
+- Done when: acceptance criteria 25, 27
+
+### T15: Stop false toasts, keep focus and scroll across polls, make chips badges
+- Specialist: frontend
+- Files: `internal/dashboard/templates/board.html`,
+  `internal/dashboard/templates/drawer.html`,
+  `internal/dashboard/templates/job.html`,
+  `internal/dashboard/static/app.js`, `internal/dashboard/web/app.css`,
+  `internal/dashboard/static/app.css`, `internal/dashboard/view.go`,
+  `internal/dashboard/handlers.go`, `internal/dashboard/server_test.go`,
+  `internal/testkit/demo/seed.go` (only if a check below needs a seeded
+  case), `README.md` (module folder)
+- Pattern: UI: `internal/dashboard/templates/*.html` with htmx 2, plus
+  `internal/dashboard/static/app.js`; UI building blocks: daisyUI `badge`,
+  as the "waiting" badge in `internal/dashboard/templates/job.html:9`;
+  styles: `internal/dashboard/web/app.css`, built with `mise run css`;
+  HTTP: `internal/dashboard/handlers.go`; tests:
+  `internal/dashboard/server_test.go`. Parity is checked against
+  `git show f7fb2cf:stow/factory/.local/share/factory/dashboard.html`
+  (`:1081` cards rebuilt only when they change, `:1329` `drawer.sig`,
+  `:1378-1386` the list rebuilt where the reader left it).
+- Does:
+  - Trip-2 build judge finding 1 (`templates/drawer.html:1`,
+    `static/app.js:58-76`):
+    - `scan()` walks only `#board [data-job]`;
+    - the drawer root names its job in `data-drawer="<id>"`, not
+      `data-job`, and `setDrawer` reads that for its fallback focus
+      target;
+    - with a drawer open and no stage change, no toast and no notification
+      fire.
+  - Finding 2 (`templates/board.html:4`, `templates/drawer.html:2`,
+    `handlers.go:151-175`): one mechanism for both 2 s polls.
+    - Skip unchanged answers:
+      - `boardView`, and the drawer's header-and-list data, get a `Sig`: a
+        short hex hash (stdlib `hash/fnv` or `crypto/sha256`) of the data
+        the fragment shows. Leave out the `OOB` flag and `Sig` itself, so
+        a full render and a poll of the same state agree;
+      - `#board` polls `hx-get="/board?sig={{.Sig}}"`;
+      - a `/board` or `/jobs/{id}` GET whose `sig` equals the current one
+        gets `204 No Content` with an empty body. The guard middleware
+        still sets its headers. htmx 2 swaps nothing on a 204, so the DOM,
+        focus and scroll stay;
+      - the Show discarded toggle, tab clicks, "Read why", "Open logs" and
+        the action responses send no `sig`, so they always get the
+        fragment.
+    - The drawer poll builds no pane:
+      - move `#drawer-poll` into `#drawer-head`, with
+        `hx-get="/jobs/<id>?tab=<tab>&sig=<sig>"`,
+        `hx-target="#drawer-list"`, `hx-swap="innerHTML"` and the same
+        trigger. Drop its `hx-select` and `hx-select-oob`;
+      - a drawer GET that carries `sig` is a poll. The handler builds the
+        header and the active tab's list only, with no `openPane` and no
+        `logPane`. It renders the list's children, plus `#drawer-head`
+        with `hx-swap-oob="true"`, which brings the poll element back with
+        the new `sig`;
+      - `app.js` still adds the reader's pick in `htmx:configRequest`.
+    - Keep scroll: `#drawer-list` is one stable element per tab, and the
+      poll replaces only its children. On Docs, Trips and Logs it is
+      `nav.side`, the scroller (sideways on phones). On Timeline it is a
+      wrapper around the `ol` or the blank line. The scroller is never
+      replaced, so its offsets stay with no JS.
+    - Keep focus: htmx restores focus by `id` after main and OOB swaps.
+      Every enabled focusable element in `#board`, `#drawer-head` and
+      `#drawer-list` gets an id unique in the page:
+      - actions: `<p>-<action>-<id>` (`approve`, `retry`, `discard`, `pr`,
+        `why`, `logs`), and `<p>-send-<id>` on the feedback submit, where
+        `<p>` is the `t` or `d` prefix the `actions` template already
+        takes;
+      - links: `c-link-pr-<id>` and `c-link-qa-<id>` on cards, and
+        `d-link-pr-<id>` and `d-link-qa-<id>` in the drawer header;
+      - `t-details-<id>` on the failure ticket's `summary`;
+      - `pick-<path or log name>` on enabled picks;
+      - cards, tickets, feedback boxes and the toggle keep their ids.
+    - No focus or scroll code per control in `app.js`, and no new vendored
+      library.
+    - Add to `server_test.go`:
+      - `TestPollSig`. On `/board`, the `sig` taken from the page gets 204
+        with an empty body and the CSP header; after a job's `job.json`
+        changes stage, the old `sig` gets 200 and the new stage. On
+        `/jobs/{id}?tab=logs`, the poll's `sig` and pick get 204; after a
+        new log file appears, the answer is 200 with the new log in the
+        list and `#drawer-head` marked `hx-swap-oob`, and with no
+        `id="view"` and none of the picked log's lines;
+      - `TestControlIDs`. In the `/board` fragment, and in the drawer
+        fragment on each tab, for jobs that cover a review ticket with a
+        PR, an env ticket and a failure ticket with details: every
+        `<button`, `<a `, `<summary`, `<textarea` and `<input` tag that
+        isn't `disabled` has an `id`, and no id repeats across the board
+        plus one drawer. A regexp over the tags is enough.
+  - Finding 4 (`web/app.css:167-179`, `templates/job.html:1`): chips are
+    daisyUI badges, like the card's other badges:
+    - `badge badge-sm badge-soft`, plus `badge-success`, `badge-warning`
+      or `badge-error` from the verdict's existing tone;
+    - `badge badge-sm badge-dash` while pending, and `badge-ghost` for an
+      unknown verdict;
+    - `font-bold` on the judge's chip;
+    - write each class name in full in Go or the templates, so Tailwind
+      finds it (`web/app.css` sources `../*.go` and `../templates`);
+    - delete the `.chip` rules. Rebuild `static/app.css` with
+      `mise run css` and commit it;
+    - extend `TestBoardChips` to assert the classes per tone, pending and
+      judge.
+  - Package `README.md`, the "Dashboard" convention: add the poll rule (a
+    polled fragment carries a `sig`, and the same `sig` gets a 204; every
+    focusable control in a polled region has an id unique in the page; a
+    poll list swaps its children), and say that small labels such as
+    verdict chips are daisyUI badges.
+  - Check in a browser against `mise run demo` that findings 1 and 2 are
+    gone: no toast with a drawer open for 10 s; 204 polls while nothing
+    changes; focus on a pick and on a ticket's Read why survives a
+    changing poll; the Trips strip at 390 px keeps its scroll.
+  - `go test -race ./internal/dashboard/`, `mise run check` and
+    `go test -race -count=1 ./...` in the module folder must pass, and
+    `mise run css` must leave `static/app.css` unchanged after the commit.
+    Retake the proof of criteria 14 and 22, replacing the stale files.
+- Done when: acceptance criteria 14, 22, and the Go tests of criteria 15,
+  16 and 17 (`TestBoardChips`, `TestPollSig`, `TestControlIDs`,
+  `TestDiscardConfirm`) and their `grep` checks pass. T16 takes their
+  browser proof.
+
+### T16: Retake the dashboard proof
+- Specialist: general
+- Files: none in the repo. Proof only.
+- Pattern: none
+- Does:
+  - Trip-2 build judge finding 5: take every item on the `Proof:` lines
+    of criteria 15, 16 and 17 after T15, from a demo built from HEAD. Run
+    `mise run demo` in the module folder, or
+    `go run ./internal/testkit/demo -port <free port>` when 8000 is taken.
+    Never use the factory's Target or any other server that was already
+    running. Before you start, check that the page is current: the verdict
+    chips carry the `badge` class, and the drawer root has no `data-job`.
+  - No screenshot may show a toast that its criterion doesn't expect.
+  - Replace every old `ac15-*`, `ac16-*` and `ac17-*` file in the proof
+    folder.
+  - How to set up the harder items:
+    - write a doc or a log while the drawer is open: write the file into
+      the demo repo's job folder (start the demo with `-dir <folder>` so
+      you know where it is);
+    - the 390 px shots: resize the browser to 390 px wide;
+    - help on Linux: an init script that sets `navigator.platform` to
+      `Linux x86_64` before the page loads, then reload;
+    - notifications: grant the permission in the browser context, or stub
+      `window.Notification` with an init script that counts calls. Open a
+      waiting job's drawer, wait 10 s, and record the count;
+    - the network list: the browser tool's request list.
+  - Change no code. If a check fails, record what you saw in the proof
+    file and in your build notes.
+- Done when: acceptance criteria 15, 16, 17
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
-board, tickets, drawer, toasts and shortcuts change. This trip adds the
-verdict chips, fixes "Read why", "Open logs", the drawer refresh, focus
-and keys, the Discard text, the Markdown sizes and the help's modifier.
-The CLI gains `--harness`, and status output changes for multi-line
-reasons.
+board, tickets, drawer, toasts and shortcuts change. This trip stops the
+false toasts and notifications while a drawer is open, keeps focus and
+scroll across polls, and turns the verdict chips into daisyUI badges. The
+CLI gains `--harness`, and status output changes for multi-line reasons.
 
 ## Changes
 - Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
@@ -1133,6 +1381,12 @@ reasons.
 - Finding 13, README names `app.Deps`: T13
 - Finding 14, dead `Git.CommitPaths`: T11
 - Stale proof of criteria 2, 15, 16, 17 and 22 (the judge's "Why"): T13 retakes 2 and 22, T12 retakes 15, 16 and 17
+- Trip-2 build judge finding 1, false toasts and notifications while a drawer is open (`trip-2/build-judge.md`): T15
+- Trip-2 finding 2, both polls swap unchanged regions, drop focus and scroll, and build a pane they discard: T15
+- Trip-2 finding 3, `TestUseColor` and `TestGrillTurnErrors` are weaker than criteria 27 and 25: T14
+- Trip-2 finding 4, a hand-made `.chip` pill next to daisyUI's `badge`: T15
+- Trip-2 finding 5, missing and stale proof for criteria 15, 16 and 17: T16, after T15
+- Trip-2 note that an APPROVE will escalate (new dependencies, hooks, build config, blueprint, the pi browser assumption): no task, since it is for the human
 
 ## Run
-T11, T12, T13
+T14, T15, T16
