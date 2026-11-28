@@ -169,7 +169,7 @@ func (s *Server) drawer(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(tabs, tab) {
 		tab = "timeline"
 	}
-	d := drawerView{Job: s.view(j, s.deps.Now()), Tab: tab, Tabs: tabs, Current: r.URL.Query().Get("pick")}
+	d := drawerView{Job: s.view(j), Tab: tab, Tabs: tabs, Current: r.URL.Query().Get("pick")}
 	var fill func()
 	switch tab {
 	case "timeline":

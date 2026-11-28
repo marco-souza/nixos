@@ -1,6 +1,8 @@
 {{define "counts"}}<p id="counts" class="text-sm opacity-80" aria-live="polite"{{if .OOB}} hx-swap-oob="true"{{end}}><span{{if .Needs}} class="text-warning"{{end}}><b>{{.NeedsCount}}</b>{{if eq .NeedsCount 1}} needs you{{else}} need you{{end}}</span> · <b>{{.Running}}</b> running · <b>{{.Done}}</b> done</p>{{end}}
 
-{{define "board"}}{{if .OOB}}{{template "counts" .}}<title>{{if .Needs}}({{.NeedsCount}}) {{end}}Software Factory – {{.Project}}</title>{{end}}
+{{define "title"}}{{if .Needs}}({{.NeedsCount}}) {{end}}Software Factory – {{.Project}}{{end}}
+
+{{define "board"}}{{if .OOB}}{{template "counts" .}}<title>{{template "title" .}}</title>{{end}}
 <div id="board" hx-get="/board?sig={{.Sig}}" hx-trigger="every 2s" hx-swap="outerHTML" hx-disinherit="hx-swap" aria-label="Pipeline">
   <section class="mb-7 mt-3" aria-labelledby="needs-h">
     <div class="mb-3 flex items-baseline gap-2"><h2 id="needs-h" class="text-base font-bold">Needs you</h2><span class="badge badge-warning badge-sm">{{.NeedsCount}}</span></div>

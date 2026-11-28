@@ -18,6 +18,7 @@ import (
 	"github.com/marco-souza/nixos/stow/factory/internal/git"
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
 	"github.com/marco-souza/nixos/stow/factory/internal/proc"
+	"github.com/marco-souza/nixos/stow/factory/internal/testkit"
 )
 
 const (
@@ -46,6 +47,7 @@ type fixture struct {
 	repo    string
 	jobDir  string
 	handler http.Handler
+	clock   *testkit.FakeClock
 }
 
 func newFixture(t *testing.T) fixture {
@@ -59,11 +61,12 @@ func newFixture(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	var ex proc.Runner = okRunner{}
+	clock := testkit.NewFakeClock()
 	d := deps.Deps{
-		Exec: ex, Spawner: noSpawner{}, Now: time.Now, Log: func(string) {},
+		Exec: ex, Spawner: noSpawner{}, Now: clock.Now, Log: func(string) {},
 		Git: &git.Git{Exec: ex, Repo: repo}, GH: &git.GitHub{Exec: ex, Repo: repo},
 	}
-	return fixture{repo: repo, jobDir: p.JobDir, handler: New(repo, port, d).Handler()}
+	return fixture{repo: repo, jobDir: p.JobDir, handler: New(repo, port, d).Handler(), clock: clock}
 }
 
 func (f fixture) do(t *testing.T, method, target string, mod func(*http.Request)) *httptest.ResponseRecorder {
@@ -430,6 +433,33 @@ func TestPollSig(t *testing.T) {
 	}
 	if sigIn(t, drawSig, body) == dsig {
 		t.Error("the poll's head carries the old sig")
+	}
+
+	// The clock alone never changes the drawer's sig, only the board's.
+	g := newFixture(t)
+	g.save(t, func(j *job.Job) { j.UpdatedAt = g.clock.Now().Add(-5 * time.Second) })
+	bsig := sigIn(t, boardSig, g.do(t, http.MethodGet, "/board", nil).Body.String())
+	dsig = sigIn(t, drawSig, g.do(t, http.MethodGet, "/jobs/"+jobID+"?tab=timeline", nil).Body.String())
+	if err := g.clock.Sleep(t.Context(), 30*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	rec = g.do(t, http.MethodGet, "/jobs/"+jobID+"?tab=timeline&sig="+dsig, nil)
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Errorf("drawer after the clock moved: got %d, %d body bytes, want 204", rec.Code, rec.Body.Len())
+	}
+	if rec = g.do(t, http.MethodGet, "/board?sig="+bsig, nil); rec.Code != 200 {
+		t.Errorf("board after the clock moved: got %d, want 200 for the new ages", rec.Code)
+	}
+}
+
+func TestPageTitleCount(t *testing.T) {
+	f := newFixture(t)
+	if body := f.do(t, http.MethodGet, "/", nil).Body.String(); !strings.Contains(body, "<title>(1) Software Factory – ") {
+		t.Errorf("one waiting job: title lacks the count:\n%s", body)
+	}
+	f.save(t, func(j *job.Job) { j.Stage, j.WaitingFor = job.StageBuild, "" })
+	if body := f.do(t, http.MethodGet, "/", nil).Body.String(); !strings.Contains(body, "<title>Software Factory – ") || strings.Contains(body, "<title>(") {
+		t.Errorf("no job waiting: title has a count:\n%s", body)
 	}
 }
 

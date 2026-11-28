@@ -129,6 +129,16 @@ htmx.on('htmx:beforeSwap', (e) => {
   if (view?.dataset.tab === 'logs') follow = d.target.id === 'view' || view.scrollHeight - view.scrollTop - view.clientHeight < 40
 })
 
+// Scrolls the side list (sideways on a phone) to the picked item.
+function revealPick(side) {
+  const cur = side.querySelector('[aria-current="true"]')
+  if (!cur) return
+  const s = side.getBoundingClientRect()
+  const c = cur.getBoundingClientRect()
+  if (c.right > s.right || c.left < s.left) side.scrollLeft += c.left - s.left - 8
+  if (c.bottom > s.bottom || c.top < s.top) side.scrollTop += c.top - s.top - 8
+}
+
 htmx.on('htmx:afterSettle', (e) => {
   scan()
   applyMod(document)
@@ -137,6 +147,8 @@ htmx.on('htmx:afterSettle', (e) => {
   const t = e.detail.target
   if (t?.id === 'drawer' && t.querySelector('#drawer-root')) {
     setDrawer(true)
+    const side = t.querySelector('nav#drawer-list')
+    if (side) revealPick(side)
     follow = t.querySelector('#view')?.dataset.tab === 'logs'
     if (e.detail.requestConfig?.elt?.matches?.('[role="tab"]')) t.querySelector('[role="tab"][aria-selected="true"]')?.focus()
   }

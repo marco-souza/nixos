@@ -213,7 +213,6 @@ func sigOf(v any) string {
 func (b boardView) NeedsCount() int { return len(b.Needs) }
 
 func (s *Server) buildBoard(showDiscarded bool) boardView {
-	now := s.deps.Now()
 	jobs := job.List(s.repo)
 	b := boardView{Project: s.project, ShowDiscarded: showDiscarded, Empty: len(jobs) == 0}
 	for _, n := range columnNames {
@@ -226,24 +225,24 @@ func (s *Server) buildBoard(showDiscarded bool) boardView {
 			waiting = append(waiting, j)
 		case j.Stage == job.StageDiscarded:
 			c := &b.Columns[len(b.Columns)-1]
-			c.Discarded = append(c.Discarded, s.view(j, now))
+			c.Discarded = append(c.Discarded, s.cardView(j))
 		case j.Stage == job.StageDone:
 			c := &b.Columns[len(b.Columns)-1]
-			c.Jobs = append(c.Jobs, s.view(j, now))
+			c.Jobs = append(c.Jobs, s.cardView(j))
 			b.Done++
 		default:
 			i := slices.Index(columnNames, ui.GroupOf(j))
 			if i < 0 {
 				i = 0
 			}
-			b.Columns[i].Jobs = append(b.Columns[i].Jobs, s.view(j, now))
+			b.Columns[i].Jobs = append(b.Columns[i].Jobs, s.cardView(j))
 			b.Running++
 		}
 	}
 	// The longest wait first.
 	slices.SortStableFunc(waiting, func(a, c job.Job) int { return waitedSince(a).Compare(waitedSince(c)) })
 	for _, j := range waiting {
-		b.Needs = append(b.Needs, s.view(j, now))
+		b.Needs = append(b.Needs, s.cardView(j))
 	}
 	b.Sig = sigOf(b)
 	return b
@@ -256,11 +255,24 @@ func waitedSince(j job.Job) time.Time {
 	return j.UpdatedAt
 }
 
-// view is j for the templates.
-func (s *Server) view(j job.Job, now time.Time) jobView {
+// cardView is j for the board: view, plus the ages, which move with the
+// clock. The drawer shows none, so its sig never depends on the time.
+func (s *Server) cardView(j job.Job) jobView {
+	v := s.view(j)
+	now := s.deps.Now()
+	v.Ago = ui.Ago(j.UpdatedAt, now)
+	if v.Needs {
+		v.Waited = ui.Ago(waitedSince(j), now)
+		v.WaitedAt = waitedSince(j).Local().Format("2006-01-02 15:04:05")
+	}
+	return v
+}
+
+// view is j for the templates, without the ages.
+func (s *Server) view(j job.Job) jobView {
 	v := jobView{
 		ID: j.ID, Feature: j.Feature, Stage: string(j.Stage), Branch: j.Branch,
-		Step: ui.StepLabel(j), Group: ui.GroupOf(j), Ago: ui.Ago(j.UpdatedAt, now),
+		Step: ui.StepLabel(j), Group: ui.GroupOf(j),
 		PR: safeURL(j.PR), QAURL: safeURL(j.QAURL), PRNumber: ui.PRNumber(j.PR),
 		Running: j.Running,
 	}
@@ -289,7 +301,7 @@ func (s *Server) view(j job.Job, now time.Time) jobView {
 		v.Chips = chipsOf(j)
 	}
 	if ui.NeedsYou(j) {
-		s.ticket(&v, j, now)
+		s.ticket(&v, j)
 	}
 	return v
 }
@@ -297,10 +309,8 @@ func (s *Server) view(j job.Job, now time.Time) jobView {
 var seeSuffix = regexp.MustCompile(`; see .*$`)
 
 // ticket fills what only a waiting job has.
-func (s *Server) ticket(v *jobView, j job.Job, now time.Time) {
+func (s *Server) ticket(v *jobView, j job.Job) {
 	v.Needs = true
-	v.Waited = ui.Ago(waitedSince(j), now)
-	v.WaitedAt = waitedSince(j).Local().Format("2006-01-02 15:04:05")
 	what := ui.WhatFor(j)
 	v.Title = what
 	if loc := seeSuffix.FindStringIndex(what); loc != nil {
