@@ -17,7 +17,7 @@ import (
 
 var (
 	branchNotFound = regexp.MustCompile(`(?i)not found`)
-	remoteGone     = regexp.MustCompile(`(?i)remote ref does not exist|not found`)
+	remoteGone     = regexp.MustCompile(`(?i)remote ref does not exist`)
 )
 
 // Git runs git commands in a repo.
@@ -33,6 +33,10 @@ func (g *Git) git(ctx context.Context, dir string, args ...string) (proc.Result,
 // factoryOnly refuses destructive operations on branches the factory didn't
 // create: the ones CreateWorktree marked, and proof.
 func (g *Git) factoryOnly(ctx context.Context, op, branch string) error {
+	// The driver pushes proof refs straight to origin from an orphan commit
+	// (pushProof in internal/driver/pr.go), so CreateWorktree never marks
+	// them. They carry only proof files, and only Discard deletes one, for
+	// its own job id.
 	if strings.HasPrefix(branch, "factory-proof/") {
 		return nil
 	}
@@ -46,15 +50,40 @@ func (g *Git) factoryOnly(ctx context.Context, op, branch string) error {
 	return nil
 }
 
+// gitPath is where git keeps name in dir's repo, as an absolute path.
+func (g *Git) gitPath(ctx context.Context, dir, name string) (string, error) {
+	r, err := g.git(ctx, dir, "rev-parse", "--git-path", name)
+	if err != nil {
+		return "", err
+	}
+	p := strings.TrimSpace(r.Stdout)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	return p, nil
+}
+
+// rebasing reports whether a rebase is in progress in cwd.
+func (g *Git) rebasing(ctx context.Context, cwd string) (bool, error) {
+	for _, name := range []string{"rebase-merge", "rebase-apply"} {
+		p, err := g.gitPath(ctx, cwd, name)
+		if err != nil {
+			return false, err
+		}
+		if _, err := os.Stat(p); err == nil {
+			return true, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
 // EnsureExcluded adds /.factory/ to the repo's info/exclude.
 func (g *Git) EnsureExcluded(ctx context.Context) error {
-	r, err := g.git(ctx, g.Repo, "rev-parse", "--git-path", "info/exclude")
+	file, err := g.gitPath(ctx, g.Repo, "info/exclude")
 	if err != nil {
 		return err
-	}
-	file := strings.TrimSpace(r.Stdout)
-	if !filepath.IsAbs(file) {
-		file = filepath.Join(g.Repo, file)
 	}
 	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
 		return err
@@ -118,21 +147,39 @@ func (g *Git) Push(ctx context.Context, cwd, branch string, force bool) error {
 	return err
 }
 
-// Rebase rebases cwd onto origin/<base>. A conflict aborts the rebase and
-// returns conflict true.
+// Rebase rebases cwd onto origin/<base>. A rebase that stops with unmerged
+// paths is a conflict: it is aborted and Rebase returns conflict true. Any
+// other failure is an error, with which the driver stops the job
+// (internal/driver/run.go:126-129).
 func (g *Git) Rebase(ctx context.Context, cwd, base string) (conflict bool, err error) {
 	if _, err := g.git(ctx, cwd, "fetch", "origin", base); err != nil {
 		return false, err
 	}
-	r, err := g.Exec.Run(ctx, []string{"git", "rebase", "origin/" + base}, proc.Opts{Dir: cwd})
+	argv := []string{"git", "rebase", "origin/" + base}
+	r, err := g.Exec.Run(ctx, argv, proc.Opts{Dir: cwd})
 	if err != nil {
 		return false, err
 	}
 	if r.Code == 0 {
 		return false, nil
 	}
-	if _, err := g.Exec.Run(ctx, []string{"git", "rebase", "--abort"}, proc.Opts{Dir: cwd}); err != nil {
+	rebaseErr := proc.Check(argv, r)
+	stopped, err := g.rebasing(ctx, cwd)
+	if err != nil {
 		return false, err
+	}
+	if !stopped {
+		return false, rebaseErr
+	}
+	unmerged, err := g.git(ctx, cwd, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return false, err
+	}
+	if _, err := g.git(ctx, cwd, "rebase", "--abort"); err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(unmerged.Stdout) == "" {
+		return false, rebaseErr
 	}
 	return true, nil
 }
