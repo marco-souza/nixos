@@ -1,7 +1,7 @@
 ---
 name: planner
 description: Turns the requirements, tech discovery and design docs into the spec - numbered acceptance criteria, tasks with one specialist each, the review lenses and the run order - and revises it when a judge or the human sends work back.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---
