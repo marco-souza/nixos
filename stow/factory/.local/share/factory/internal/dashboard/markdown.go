@@ -55,7 +55,11 @@ func (l links) Transform(doc *ast.Document, reader text.Reader, _ parser.Context
 			n.SetAttributeString("target", []byte("_blank"))
 			n.SetAttributeString("rel", []byte("noopener noreferrer"))
 		case *ast.AutoLink:
-			if !safeHref(string(n.URL(reader.Source()))) || n.AutoLinkType == ast.AutoLinkEmail {
+			href := string(n.URL(reader.Source()))
+			if n.AutoLinkType == ast.AutoLinkEmail && !hasMailto(href) {
+				href = "mailto:" + href // as renderAutoLink writes it
+			}
+			if !safeHref(href) {
 				unlink = append(unlink, n)
 				return ast.WalkContinue, nil
 			}
@@ -88,8 +92,11 @@ func resolve(dest []byte) []byte {
 	return util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(dest)))
 }
 
+func hasMailto(s string) bool { return len(s) >= 7 && strings.EqualFold(s[:7], "mailto:") }
+
 // safeHref reports whether a resolved Markdown link destination may become
-// an href: http(s) with a host, relative, `/path` or `#frag`. Control
+// an href: http(s) with a host, `mailto:` with an address, relative, `/path`
+// or `#frag`. Control
 // characters and `//host` (also `/\host`, `\\host`, which browsers read the
 // same way) leave the page unannounced, and other schemes (javascript:,
 // data:) run code.
@@ -101,6 +108,9 @@ func safeHref(dest string) bool {
 		return false
 	}
 	if scheme.MatchString(dest) {
+		if hasMailto(dest) {
+			return len(dest) > 7 && !strings.Contains(dest, " ")
+		}
 		rest, ok := strings.CutPrefix(strings.ToLower(dest), "https://")
 		if !ok {
 			rest, ok = strings.CutPrefix(strings.ToLower(dest), "http://")

@@ -411,7 +411,7 @@ func seeds(now time.Time) []seed {
 			mod: func(j *job.Job, _ string) { j.Stage, j.Running = job.StageDesign, []string{"designer"} },
 			docs: map[string]string{
 				"requirements":   requirements("Dark mode for the storefront", "Night shoppers asked for it.", []string{"Follow the OS setting.", "A toggle in the footer overrides it."}, []string{"Product photos stay as they are."}),
-				"tech-discovery": "# Tech discovery\n\n## Findings\n\n- Colors are hard-coded in 41 files. Theme tokens exist only in `checkout.css`.\n- A review once shipped this in a comment: <img src=x onerror=alert(1)> (it must show as text).\n\n```html\n<script>document.body.classList.add('dark')</script>\n```\n\n## Risks\n\n- [Old prototype](javascript:alert(1)) used inline styles; see [the issue](https://github.com/acme/shop/issues/311).\n",
+				"tech-discovery": "# Tech discovery\n\n## Findings\n\n- Colors are hard-coded in 41 files. Theme tokens exist only in `checkout.css`.\n- A review once shipped this in a comment: <img src=x onerror=alert(1)> (it must show as text).\n\n```html\n<script>document.body.classList.add('dark')</script>\n```\n\n## Risks\n\n- [Old prototype](javascript:alert(1)) used inline styles; see [the issue](https://github.com/acme/shop/issues/311).\n- Token names need sign-off from design@acme.dev or <brand@acme.dev>.\n",
 			},
 			logs: [][2]string{
 				{"tech-discoverer-1", claudeLog([]step{tool("Grep", "pattern", "#[0-9a-f]{6}"), talk("Found 41 files with hard-coded colors.")}, "ok")},

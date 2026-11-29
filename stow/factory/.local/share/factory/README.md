@@ -230,7 +230,8 @@ everything else is under `internal/`.
   `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.
 - **Dashboard**: `html/template`, htmx, Tailwind and daisyUI, vendored and
   pinned; Markdown through goldmark: raw HTML shows as escaped text, and a
-  link whose destination isn't http(s), relative or `#` shows as its label.
+  link whose destination isn't http(s), `mailto:`, relative or `#` shows as
+  its label, and an email address is a `mailto:` link.
   A link's destination is judged after goldmark resolves its escapes and
   entities, and every link opens in a new tab.
   A polled fragment carries a `sig`, a hash of the data it shows, and the

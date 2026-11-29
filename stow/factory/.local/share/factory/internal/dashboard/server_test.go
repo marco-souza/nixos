@@ -173,7 +173,7 @@ func TestDocPathsStayInTheJobFolder(t *testing.T) {
 
 func TestMarkdownIsSafe(t *testing.T) {
 	f := newFixture(t)
-	f.writeDoc(t, "docs/design.md", "# Design\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) and [ok](https://example.com) and [far](//evil.example/x)\n\n<img src=x onerror=alert(1)>\n\n<javascript:alert(2)>\n\na <b onclick=alert(1)>tag</b> mid-line\n\n![shot](proof/a.png) [rel](../x.md)\n\n[enc](/&#x2F;evil.example/x) [dec](/&#47;evil.example/x) [named](/&sol;evil.example/x) [refd][r]\n\n[r]: /&#x2F;evil.example/x\n\nsee https://github.com/o/r/pull/1 here and <https://example.com/x>\n")
+	f.writeDoc(t, "docs/design.md", "# Design\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) and [ok](https://example.com) and [far](//evil.example/x)\n\n<img src=x onerror=alert(1)>\n\n<javascript:alert(2)>\n\na <b onclick=alert(1)>tag</b> mid-line\n\n![shot](proof/a.png) [rel](../x.md)\n\n[enc](/&#x2F;evil.example/x) [dec](/&#47;evil.example/x) [named](/&sol;evil.example/x) [refd][r]\n\n[r]: /&#x2F;evil.example/x\n\nsee https://github.com/o/r/pull/1 here and <https://example.com/x>\n\nwrite a@b.co or <c@d.co> or [mail](mailto:e@f.co), not [nomail](mailto:)\n")
 	body := f.do(t, http.MethodGet, "/jobs/"+jobID+"/doc?path=docs/design.md", nil).Body.String()
 	for _, bad := range []string{"<script", "<img src=x", "<b onclick", "raw HTML omitted", `href=""`, `href="javascript`, `href="//`} {
 		if strings.Contains(body, bad) {
@@ -182,13 +182,13 @@ func TestMarkdownIsSafe(t *testing.T) {
 	}
 	for _, want := range []string{
 		"&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;img src=x onerror=alert(1)&gt;", "&lt;b onclick=alert(1)&gt;",
-		"bad", "far", "enc", "dec", "named", "refd", `/jobs/` + jobID + `/file?path=docs%2Fproof%2Fa.png`,
+		"bad", "far", "enc", "dec", "named", "refd", "nomail", `/jobs/` + jobID + `/file?path=docs%2Fproof%2Fa.png`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered doc lacks %q:\n%s", want, body)
 		}
 	}
-	for _, label := range []string{"bad", "far", "javascript:alert(2)", "enc", "dec", "named", "refd"} {
+	for _, label := range []string{"bad", "far", "javascript:alert(2)", "enc", "dec", "named", "refd", "nomail"} {
 		if regexp.MustCompile(`<a [^>]*>` + regexp.QuoteMeta(label) + `</a>`).MatchString(body) {
 			t.Errorf("%q is still inside an <a>:\n%s", label, body)
 		}
@@ -198,6 +198,9 @@ func TestMarkdownIsSafe(t *testing.T) {
 		`<a href="/jobs/` + jobID + `/file?path=x.md" target="_blank" rel="noopener noreferrer">rel</a>`,
 		`<a href="https://github.com/o/r/pull/1" target="_blank" rel="noopener noreferrer">`,
 		`<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">`,
+		`<a href="mailto:a@b.co" target="_blank" rel="noopener noreferrer">a@b.co</a>`,
+		`<a href="mailto:c@d.co" target="_blank" rel="noopener noreferrer">c@d.co</a>`,
+		`<a href="mailto:e@f.co" target="_blank" rel="noopener noreferrer">mail</a>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered doc lacks %q:\n%s", want, body)
