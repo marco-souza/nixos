@@ -1,7 +1,7 @@
 ---
 name: discovery-reviewer
 description: Reviews the requirements, tech discovery and design docs against the request and the repo, then passes them, sends one back for rework, or asks the human.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

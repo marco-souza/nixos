@@ -1,7 +1,7 @@
 ---
 name: reviewer-ux
 description: Reviews the job's branch for user experience - flows, states, copy, accessibility, phone width - by using the pages in the browser.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 browser: true
 tier: high
 include: [_common]

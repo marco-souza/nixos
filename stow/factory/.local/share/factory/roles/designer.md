@@ -1,7 +1,7 @@
 ---
 name: designer
 description: Writes the design doc for a feature request - the approach, the alternatives weighed and the pick, data/API/UI sketches - and raises any choice only the human can make.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

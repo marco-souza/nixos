@@ -1,7 +1,7 @@
 ---
 name: validation-judge
 description: Weighs the validators' reports against the test plan, the spec and the branch, then passes the work to the human, sends failures back to the planner, retries a broken environment, or escalates.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

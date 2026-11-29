@@ -1,7 +1,7 @@
 ---
 name: reviewer-product
 description: Reviews the job's branch against what was asked - acceptance criteria, requirements, the human's decisions and feedback, the design, the scope.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

@@ -32,12 +32,17 @@ const cdFail = (req: SpawnRequest) => `{ echo 97 > ${shq(req.doneFile)}; exit 97
 /** Write `req.scriptFile` and return its content. */
 export function writeRunScript(req: SpawnRequest): string {
   const tail = req.tail ? ` | ${shq(process.execPath)} ${shq(CLI_PATH)} tail --format ${req.tail}` : ''
+  // Each run gets its own scratch folder, deleted here: agents can't run `rm -rf` (managed policy denies it).
+  const tmp = shq(`${req.scriptFile}.tmp`)
   const lines = [
     '#!/usr/bin/env bash',
     'set -o pipefail',
     `cd ${shq(req.cwd)} || ${cdFail(req)}`,
+    `mkdir -p ${tmp} && export TMPDIR=${tmp} PLAYWRIGHT_MCP_OUTPUT_DIR=${tmp}/playwright`,
     `${req.command} 2>&1 | tee -a ${shq(req.logFile)}${tail}`,
-    `echo "\${PIPESTATUS[0]}" > ${shq(req.doneFile)}`,
+    'status="${PIPESTATUS[0]}"',
+    `rm -rf ${tmp}`,
+    `echo "$status" > ${shq(req.doneFile)}`,
   ]
   const script = lines.join('\n') + '\n'
   writeFileSync(req.scriptFile, script)

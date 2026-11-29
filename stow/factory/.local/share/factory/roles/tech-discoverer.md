@@ -1,7 +1,7 @@
 ---
 name: tech-discoverer
 description: Explores the codebase for a feature request and writes the tech discovery doc - where it lands, the blueprint patterns it touches, what to reuse, and the risks.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

@@ -1,7 +1,7 @@
 ---
 name: build-judge
 description: Weighs a trip's reviews against the spec, the branch and the proof, then approves the build, sends findings back to the planner, or escalates to the human.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---
