@@ -27,8 +27,8 @@ var verdictTone = map[string]string{
 
 var verdictLine = regexp.MustCompile(`^(?:VERDICT|STATUS):\s*([A-Z]+)`)
 
-// links points relative links and images at the job's file endpoint and
-// opens absolute ones in a new tab.
+// links points relative links and images at the job's file endpoint. Every
+// link it keeps opens in a new tab, and an unsafe one renders as its label.
 type links struct {
 	id  string
 	dir string
@@ -42,21 +42,29 @@ func (l links) Transform(doc *ast.Document, reader text.Reader, _ parser.Context
 		}
 		switch n := n.(type) {
 		case *ast.Link:
-			if !safeHref(string(n.Destination)) {
+			resolved := resolve(n.Destination)
+			if !safeHref(string(resolved)) {
 				unlink = append(unlink, n)
 				return ast.WalkContinue, nil
 			}
-			n.Destination = l.rewrite(n.Destination)
-			if bytes.HasPrefix(n.Destination, []byte("http")) {
-				n.SetAttributeString("target", []byte("_blank"))
-				n.SetAttributeString("rel", []byte("noopener noreferrer"))
+			// A destination that isn't rewritten keeps its raw bytes, so
+			// goldmark resolves it once, when it writes the href.
+			if file, ok := l.rewrite(resolved); ok {
+				n.Destination = file
 			}
+			n.SetAttributeString("target", []byte("_blank"))
+			n.SetAttributeString("rel", []byte("noopener noreferrer"))
 		case *ast.AutoLink:
 			if !safeHref(string(n.URL(reader.Source()))) || n.AutoLinkType == ast.AutoLinkEmail {
 				unlink = append(unlink, n)
+				return ast.WalkContinue, nil
 			}
+			n.SetAttributeString("target", []byte("_blank"))
+			n.SetAttributeString("rel", []byte("noopener noreferrer"))
 		case *ast.Image:
-			n.Destination = l.rewrite(n.Destination)
+			if file, ok := l.rewrite(resolve(n.Destination)); ok {
+				n.Destination = file
+			}
 		}
 		return ast.WalkContinue, nil
 	})
@@ -74,10 +82,17 @@ func (l links) Transform(doc *ast.Document, reader text.Reader, _ parser.Context
 	}
 }
 
-// safeHref reports whether a Markdown link destination may become an href:
-// http(s) with a host, relative, `/path` or `#frag`. Control characters and
-// `//host` (also `/\host`, `\host`, which browsers read the same way) leave
-// the page unannounced, and other schemes (javascript:, data:) run code.
+// resolve is dest as goldmark writes it, before URL escaping: backslash
+// escapes, numeric references and entity names resolved.
+func resolve(dest []byte) []byte {
+	return util.ResolveEntityNames(util.ResolveNumericReferences(util.UnescapePunctuations(dest)))
+}
+
+// safeHref reports whether a resolved Markdown link destination may become
+// an href: http(s) with a host, relative, `/path` or `#frag`. Control
+// characters and `//host` (also `/\host`, `\\host`, which browsers read the
+// same way) leave the page unannounced, and other schemes (javascript:,
+// data:) run code.
 func safeHref(dest string) bool {
 	if strings.ContainsFunc(dest, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
 		return false
@@ -128,19 +143,21 @@ func (rawHTML) RegisterFuncs(reg renderer.NodeRendererFuncRegisterer) {
 
 var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:`)
 
-func (l links) rewrite(dest []byte) []byte {
-	d := string(dest)
+// rewrite is the file endpoint URL for a resolved relative destination, and
+// false for any other, which stays as written.
+func (l links) rewrite(resolved []byte) ([]byte, bool) {
+	d := string(resolved)
 	if d == "" || scheme.MatchString(d) || strings.HasPrefix(d, "#") || strings.HasPrefix(d, "/") || strings.HasPrefix(d, `\`) {
-		return dest
+		return nil, false
 	}
 	target := path.Join(l.dir, d)
-	return []byte("/jobs/" + url.PathEscape(l.id) + "/file?path=" + url.QueryEscape(target))
+	return []byte("/jobs/" + url.PathEscape(l.id) + "/file?path=" + url.QueryEscape(target)), true
 }
 
 // render is src as HTML. Raw HTML is escaped, so it reads as text, and a
 // link that isn't safe renders as its label (html.WithUnsafe is never set).
-// rel is the
-// file's path in the job folder, so relative links resolve against it.
+// rel is the file's path in the job folder, so relative links resolve
+// against it.
 func render(id, rel, src string) (template.HTML, error) {
 	var out bytes.Buffer
 	if first, rest, _ := strings.Cut(src, "\n"); verdictLine.MatchString(first) {

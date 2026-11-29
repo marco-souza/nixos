@@ -231,6 +231,8 @@ everything else is under `internal/`.
 - **Dashboard**: `html/template`, htmx, Tailwind and daisyUI, vendored and
   pinned; Markdown through goldmark: raw HTML shows as escaped text, and a
   link whose destination isn't http(s), relative or `#` shows as its label.
+  A link's destination is judged after goldmark resolves its escapes and
+  entities, and every link opens in a new tab.
   A polled fragment carries a `sig`, a hash of the data it shows, and the
   same `sig` gets a 204, so htmx swaps nothing and focus and scroll stay.
   Every focusable control in a polled region has an id unique in the page,
