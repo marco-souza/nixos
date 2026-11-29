@@ -734,8 +734,10 @@ Changed by feedback-1.md
     3. v2 jobs and old `.factory.json` files are not read.
 - The PR body carries a "Before merging" note, which the spec and the
   summarizer take from here:
-  - delete this job's own `docs/*/rewrite-factory-golang.md` files from the
-    branch (Risk 15);
+  - delete any `docs/` file still on the branch: a task drops this job's
+    docs, but the TS factory commits the test plan again after the last
+    build (Risk 15);
+    Changed by feedback-2.md
   - the switch-over steps above.
 
 ### 12. Build order (for the planner)
@@ -799,11 +801,15 @@ Changed by feedback-1.md
     real folder, then `mise run install` (section 11). Until then
     `~/.local/bin/factory` dangles. TS jobs still running elsewhere break,
     which the Decisions accept.
-15. **This PR carries this job's docs.** The TS factory driving this job
-    commits `docs/*/rewrite-factory-golang.md` into the branch and reads them
-    from the worktree until finalize. No task touches them. The PR body's
-    "Before merging" note says to delete them, so they aren't merged by
-    accident (section 11).
+15. **This PR must not carry this job's docs.** The TS factory driving this
+    job commits `docs/*/rewrite-factory-golang.md` into the branch and reads
+    them from the worktree until finalize. A task drops them from the index
+    with `git rm -r --cached docs/` and leaves the worktree copies for the
+    TS factory. The TS factory commits the test plan again after the build,
+    and the spec, requirements and design again after any later planning
+    run, so the PR body's "Before merging" note says to delete whatever
+    `docs/` file is left (section 11).
+    Changed by feedback-2.md
 16. **Real run cost.** Guidance for the test plan: a tiny request, a scratch
     `.factory.json` with `validators: ["e2e"]`, `maxTrips: 1` and cheaper
     `models.claude` tiers, a local bare `origin`, and `fakegh` first on
@@ -1104,10 +1110,12 @@ Sub-choices inside the picked approach:
   `mise run install` after merging") already rebuilds on each change.
 - **Merge `origin/main` as task 1.** Req 1 asks only that the branch contain
   `f7fb2cf`, and the TS build push is not forced.
-- **This job's own `docs/*/rewrite-factory-golang.md` stay in the branch
-  until Marco merges.** The TS factory driving this job reads them from the
-  worktree until finalize and commits them again, so a task can't remove
-  them. The PR body's "Before merging" note tells Marco to delete them.
+- **This job's own `docs/*/rewrite-factory-golang.md` leave the branch.**
+  A task drops them from the index and keeps the worktree copies, which the
+  TS factory driving this job reads until finalize. The TS factory commits
+  some again later (Risk 15), so the PR body's "Before merging" note tells
+  Marco to delete whatever is left.
+  Changed by feedback-2.md
 - **Default signal handling in the driver.** It dies at once, as Bun does.
   A graceful driver could overwrite `feedback`'s new cycle.
 - **Config stays JSON `.factory.json`, deep-merged, then strictly decoded.**

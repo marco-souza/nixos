@@ -146,6 +146,34 @@ say so. The feedback leaves question 2 alone, so its assumption stays. T21
 builds the change and takes its proof. Criterion 14 changes, and criterion
 32 is new; no number moves.
 
+Revision, cycle 3: T21 is built (`97189f2`) with its proof, and cycle 2
+passed the reviews, the build judge and validation. The human's PR review
+(`feedback-2.md`) calls the branch mergeable, lists five things worth
+fixing, and ends "Fix them all!":
+
+1. `docs/` holds this job's own generated docs, about 5.1k lines, and main
+   has no `docs/`. They come from the TS factory driving this job, which
+   commits each doc it writes (`commitDoc`, `stages.ts:100-110` on
+   `origin/main`). The Go factory keeps docs in the job folder (requirement
+   8, `internal/job/paths.go`). The human asks to drop them from the PR.
+   That overrides design Risk 15 ("No task touches them"), so the
+   requirements and design are amended.
+2. `internal/git/git.go` has no tests, though it force-pushes, deletes
+   branches and rebases.
+3. `remoteGone` (`internal/git/git.go:20`) also matches `not found`. A
+   `Repository not found` from origin then counts as a branch already gone,
+   and `DeleteBranch` reports success.
+4. `Rebase` (`git.go:121-139`) calls every non-zero exit a conflict, so a
+   dirty tree or a missing ref aborts and starts the resolver, instead of
+   stopping the job with git's message.
+5. `factoryOnly` (`git.go:33-47`) lets any `factory-proof/` branch through
+   with no comment on why.
+
+T22 fixes 2 to 5 on the Go code as it is now. T23 then drops the docs from
+the branch's index and keeps the worktree copies, which the TS factory and
+every later role read. Requirement 19 changes, and 20 and 21 are new.
+Criteria 33 to 37 are new; no number moves.
+
 ## Requirements
 
 1. The branch contains `origin/main` at `f7fb2cf` (T1 merges it; the later
@@ -205,10 +233,22 @@ builds the change and takes its proof. Criterion 14 changes, and criterion
     where the new CLI, config, state or toolchain needs it.
 19. The PR description has a "Before merging" note for the summarizer to
     carry. It tells Marco to:
-    - delete this job's own `docs/*/rewrite-factory-golang.md` from the
-      branch (the TS factory driving this job commits them);
+    - delete any `docs/` file still on the branch
+      (`git ls-tree -r --name-only HEAD -- docs/` lists them): T23 drops
+      this job's docs, but the TS factory driving this job commits the test
+      plan again after the build, and the spec, requirements and design
+      again after any later planning run (`feedback-2.md`);
     - follow the package README's switch-over steps on each host;
     - run the manual pi browser check from design §6.
+20. The PR adds no `docs/` folder to main. T23 drops this job's own
+    `docs/*/rewrite-factory-golang.md` from the branch and keeps their
+    worktree copies, which the TS factory driving this job still reads
+    (`feedback-2.md`, item 1).
+21. `internal/git` is tested against a temp repo with real git.
+    `DeleteBranch` treats only a missing remote ref as a branch already
+    gone. `Rebase` calls only a stop with unmerged paths a conflict, and
+    returns any other failure as an error. `factoryOnly` says why proof refs
+    skip the marker check (`feedback-2.md`, items 2 to 5).
 
 ## Acceptance criteria
 
@@ -676,6 +716,76 @@ builds the change and takes its proof. Criterion 14 changes, and criterion
     links; the second Risks bullet's `outerHTML` as the browser tool
     reports it; screenshot of the dashboard's tab after the click, drawer
     still open
+33. `DeleteBranch` fails when origin's delete fails, and treats only a
+    missing remote ref as gone. Check: in the module folder,
+    `go test -race -v -run TestDeleteBranch ./internal/git/` passes cases
+    on `testkit.TempRepo`, each with a branch made by `CreateWorktree`
+    unless it says otherwise:
+    - a branch pushed to origin is gone locally and on origin, and the call
+      returns nil;
+    - a branch never pushed is gone locally, and the call returns nil (git
+      answers `remote ref does not exist`);
+    - when `git push origin --delete` exits 128 with
+      `remote: Repository not found.` on stderr (a runner that wraps
+      `proc.RealRunner` and answers only that command), the call returns a
+      `*proc.ExitError` whose text holds `Repository not found`;
+    - a branch made with plain `git branch` and pushed is refused with an
+      error holding `the factory did not create it`, and still exists
+      locally and on origin;
+    - `factory-proof/<id>`, pushed to origin from an orphan commit and
+      absent locally, is gone from origin, and the call returns nil.
+    `grep -n 'remoteGone *=' internal/git/git.go` prints a pattern that
+    holds `remote ref does not exist` and not `not found`.
+    Proof: output of the test command and of the `grep`
+34. `Rebase` reports a conflict only for a real conflict. Check: in the
+    module folder, `go test -race -v -run TestRebase ./internal/git/` passes
+    cases on a worktree from `CreateWorktree`, with `rebase.autoStash` set
+    to `false` in the temp repo:
+    - origin's base gains a commit that touches another file: conflict
+      false, a nil error, and `origin/<base>` is an ancestor of HEAD;
+    - origin's base and the branch change the same line of one file:
+      conflict true, a nil error, HEAD is the branch's commit from before,
+      and no rebase is in progress (neither `rebase-merge` nor
+      `rebase-apply` exists at its `git rev-parse --git-path`);
+    - origin's base gains a commit, and a tracked file in the worktree has
+      an unstaged change: conflict false, a `*proc.ExitError`, the change is
+      still in the file, and HEAD is unchanged;
+    - a base that origin doesn't have: conflict false and an error.
+    `grep -n CONFLICT internal/git/git.go` prints nothing.
+    Proof: output of the test command and of the `grep`
+35. `CreateWorktree` marks its branch, and `Push` keeps to the factory's
+    branches and force-pushes with a lease. Check: in the module folder,
+    `go test -race -v -run 'TestCreateWorktree|TestPush' ./internal/git/`
+    passes cases where:
+    - `CreateWorktree` makes the worktree on a new branch at
+      `origin/<base>` and sets `branch.<name>.factory` to `true`;
+    - a marked branch with a new commit reaches origin;
+    - after that commit is amended, `Push` without force returns a
+      `*proc.ExitError` and origin keeps the old commit; with force, origin
+      has the amended one;
+    - a branch made with plain `git branch` is refused with an error
+      holding `the factory did not create it`, and origin has no such
+      branch.
+    Proof: output of the test command
+36. `factoryOnly` says why proof refs skip the marker check. Check:
+    `internal/git/git.go` has a comment by the `factory-proof/` check that
+    says the driver pushes proof refs straight to origin from an orphan
+    commit (`pushProof` in `internal/driver/pr.go`), so `CreateWorktree`
+    never marks them; that they carry only proof files; and that only
+    `Discard` deletes one, for its own job id. The check itself is
+    unchanged.
+    Proof: output of `grep -n -B8 -A2 'factory-proof/' internal/git/git.go`
+    in the module folder
+37. No doc of this job is on the branch but the test plan the TS factory
+    commits after the build, and the worktree still has all five. Check, at
+    the worktree root:
+    - `git ls-tree -r --name-only HEAD -- docs/ | grep -v '^docs/test-plans/rewrite-factory-golang.md$'`
+      prints nothing;
+    - `ls docs/*/rewrite-factory-golang.md` lists the five docs.
+    Proof: output of `git ls-tree -r --name-only HEAD -- docs/`,
+    `git diff --stat origin/main...HEAD -- docs/` and
+    `ls docs/*/rewrite-factory-golang.md`, taken right after T23's commit,
+    when the first two print nothing
 
 ## Out of scope
 
@@ -685,8 +795,15 @@ builds the change and takes its proof. Criterion 14 changes, and criterion
 - New dashboard features, the `/api/*` JSON endpoints (dropped), dashboard
   auth.
 - A Nix package, any `.nix` change, hooks for non-Go files.
-- This job's own `docs/*/rewrite-factory-golang.md`. Don't edit or delete
-  them: the TS factory driving this job reads and recommits them.
+- Editing this job's own `docs/*/rewrite-factory-golang.md`, or deleting
+  their worktree copies: the TS factory driving this job and every later
+  role read them there. Only T23 touches them, and only to drop them from
+  the index.
+- Changing the TS factory on `origin/main` so it stops committing docs:
+  builders never touch main, and the Go factory already keeps docs in the
+  job folder (requirement 8).
+- Tightening `branchNotFound`, or narrowing `factoryOnly`'s proof
+  exemption.
 - The untracked `feedback.md` in the main checkout.
 - Running `lefthook install`, `mise run install` without a temp
   `FACTORY_BIN_DIR`, `./stow.sh` or any `make` target that changes the
@@ -920,6 +1037,56 @@ builds the change and takes its proof. Criterion 14 changes, and criterion
 - [impl] One task (T21) makes the change and takes its proof: a few lines
   in one file, its test, one seed line, one README line, and about eight
   proof files.
+- [behaviour] This job's docs leave the branch, but the TS factory driving
+  the job puts some back before the merge. T23 drops all five with
+  `git rm -r --cached docs/`. After the build, the TS factory's test
+  planning commits `docs/test-plans/rewrite-factory-golang.md` again
+  (`testPlanning` → `writeDoc` → `commitDoc`, `stages.ts:100-110,341-345`
+  on `origin/main`), and any later planning run commits the spec,
+  requirements and design again (`stages.ts:267`). Stopping that means
+  changing the TS factory on main, which builders may not touch. So
+  criterion 37 allows the test plan, the "Before merging" note
+  (requirement 19) tells Marco to delete whatever is left, and the spec of
+  any later trip drops the docs again. The TS factory's PR status block
+  links each doc on the branch (`stages.ts:477` on `origin/main`); those
+  links 404 once a doc leaves the branch.
+- [impl] T23 uses `git rm -r --cached`, not `git rm`: the TS factory hands
+  every later role the docs by their worktree paths (the `Docs:` line), and
+  the reviewers, judges, test planner and validators read them there.
+- [impl] T23 runs last, so no builder in this run works with the docs
+  untracked. Every builder commits only the files it changed, by name, so
+  the untracked copies are never added back by accident.
+- [impl] If `origin/main` moves before the job ends, the TS factory's
+  rebase replays the commits that added the docs, and git refuses to write
+  over the untracked copies; the TS factory then starts its resolver.
+  Today `origin/main` is `f7fb2cf`, the merge base, so the rebase has
+  nothing to replay.
+- [impl] `Rebase` tells a conflict by git's state, not its words: a rebase
+  in progress (`rebase-merge` or `rebase-apply` at
+  `git rev-parse --git-path`) with unmerged paths
+  (`git diff --name-only --diff-filter=U`). The review suggested `CONFLICT`
+  in the output or `.git/rebase-merge`. git translates the `CONFLICT`
+  lines, and `.git` is a file in a linked worktree, which is where the
+  factory rebases.
+- [behaviour] A rebase that stops with no unmerged paths is aborted and
+  returned as an error, so the job stops for the human with git's message
+  instead of starting the resolver on something it can't resolve. A rebase
+  that fails before it starts (a dirty tree, a missing ref) has nothing to
+  abort and is returned as an error the same way, as the review asks.
+- [impl] The `Repository not found` case uses a runner that wraps
+  `proc.RealRunner` and fakes only `git push origin --delete`: a local bare
+  origin can't answer with GitHub's message, and the rest of the case stays
+  real git.
+- [impl] `branchNotFound` keeps `not found`: it matches `git branch -D`, a
+  local command that never talks to a remote. The review names only
+  `remoteGone`.
+- [impl] Item 5 gets a comment, as the review asks, and the exemption
+  stays: only `Discard` passes a `factory-proof/` name
+  (`internal/app/discard.go:52`), built from a job id already validated,
+  and `pushProof` pushes the proof ref without `Push`.
+- [impl] One backend task (T22) takes items 2 to 5: one file and its new
+  test file, one specialist. It retakes criterion 22's proof, since the
+  new tests change what `go test` prints.
 
 ## Tasks
 
@@ -2031,6 +2198,99 @@ builds the change and takes its proof. Criterion 14 changes, and criterion
     tool: never commit it.
 - Done when: acceptance criteria 14, 22, 32
 
+### T22: Fix and test `internal/git`
+- Specialist: backend
+- Files: `internal/git/git.go`, `internal/git/git_test.go` (new)
+- Pattern: external commands: `proc.Runner.Run` with `proc.Check`
+  (`internal/proc/runner.go`), as `DeleteBranch` in `internal/git/git.go`
+  uses them; failure reasons: `proc.ExitError`
+  (`internal/proc/exiterror.go`); a git path from
+  `git rev-parse --git-path`, joined to the dir when relative:
+  `EnsureExcluded` in `internal/git/git.go`; tests: stdlib `testing`,
+  table tests, no testify, a `TestMain` that calls `testkit.ClearGitEnv()`
+  first (`internal/proc/proc_test.go:15-18`), repos from
+  `testkit.TempRepo` and commands through `testkit.Git`
+  (`internal/testkit/repo.go`, `internal/testkit/testkit_test.go`)
+- Does:
+  - `feedback-2.md` item 3, `remoteGone` is too loose (`git.go:20`): it
+    matches `remote ref does not exist` only. `branchNotFound` stays.
+  - Item 4, `Rebase` treats every non-zero exit as a conflict
+    (`git.go:121-139`). After a non-zero `git rebase origin/<base>`:
+    - a rebase is in progress when `rebase-merge` or `rebase-apply`, as
+      `git rev-parse --git-path <name>` names it in `cwd`, exists. Join a
+      relative answer to `cwd`, as `EnsureExcluded` does with its path;
+      pull that lookup into one small helper both use;
+    - in progress: read the unmerged paths
+      (`git diff --name-only --diff-filter=U`), then run
+      `git rebase --abort` and return its error if it fails. Return
+      conflict true when there were unmerged paths. With none, return the
+      rebase's `proc.Check` error;
+    - not in progress: return the rebase's `proc.Check` error, with nothing
+      to abort;
+    - never match git's words, such as `CONFLICT`: git translates them;
+    - the doc comment says that a stop with unmerged paths is a conflict,
+      aborted, with conflict true, and that any other failure is an error,
+      with which the driver stops the job (`internal/driver/run.go:126-129`).
+  - Item 5, `factoryOnly` skips the check for `factory-proof/*`: add the
+    comment of criterion 36 by that check. The code stays as it is.
+  - Item 2, `internal/git/git.go` has no tests: add
+    `internal/git/git_test.go`, package `git`, with a `TestMain` that calls
+    `testkit.ClearGitEnv()` first. `TestCreateWorktree`, `TestPush`,
+    `TestDeleteBranch` and `TestRebase` hold the cases of criteria 33, 34
+    and 35:
+    - each case on its own `testkit.TempRepo`, a worktree path under
+      `t.TempDir()` put through `filepath.EvalSymlinks` as `TempRepo` does,
+      `Git{Exec: proc.RealRunner{}, Repo: r.Repo}` and `t.Context()`;
+    - set `rebase.autoStash` to `false` in the temp repo, so a global git
+      config can't change the dirty-tree case;
+    - before `DeleteBranch` on a branch made by `CreateWorktree`, remove
+      its worktree with `RemoveWorktree`, as `Discard` does: git can't
+      delete a branch a worktree has checked out;
+    - check the outcome with `testkit.Git` on the repo, the worktree and
+      the origin, and failures with `errors.As` for `*proc.ExitError`;
+    - the `factory-proof/<id>` case pushes an orphan commit to
+      `refs/heads/factory-proof/<id>` on origin with `testkit.Git`, as
+      `pushProof` does, with no local branch;
+    - the `Repository not found` case wraps `proc.RealRunner` in a test
+      runner that answers `git push origin --delete <branch>` with exit 128
+      and `remote: Repository not found.` plus
+      `fatal: repository 'https://github.com/o/r.git/' not found` on stderr
+      and in `Combined`, and passes every other command through.
+  - In the module folder, `go test -race -count=1 -v ./internal/git/`,
+    `mise run check` and `go test -race -count=1 ./...` pass. Save the
+    proof of criteria 33 to 36, and retake `ac22-check.txt` and
+    `ac22-tests.txt` from the new HEAD, replacing the old files.
+  - Commit only these two files, by name. The untracked `.playwright-mcp/`
+    folder at the worktree root comes from the browser tool: never commit
+    it.
+- Done when: acceptance criteria 22, 33, 34, 35, 36
+
+### T23: Drop this job's docs from the branch
+- Specialist: general
+- Files: `docs/requirements/rewrite-factory-golang.md`,
+  `docs/tech-discovery/rewrite-factory-golang.md`,
+  `docs/design-docs/rewrite-factory-golang.md`,
+  `docs/specs/rewrite-factory-golang.md`,
+  `docs/test-plans/rewrite-factory-golang.md` (repo root; the index only)
+- Pattern: none
+- Does:
+  - `feedback-2.md` item 1, the job's docs are on the branch: at the
+    worktree root, first check that
+    `git ls-tree -r --name-only HEAD -- docs/` lists only this job's
+    `rewrite-factory-golang.md` docs. If it lists any other file, remove
+    nothing and say so in your build notes.
+  - Run `git rm -r --cached -- docs/` and commit it alone as
+    `fix: drop this job's docs from the branch`. `--cached` keeps the files
+    in the worktree, where the TS factory driving this job and every later
+    role read them. Never delete or edit the worktree copies.
+  - Add `docs/` to no `.gitignore` and no `info/exclude`: the TS factory
+    `git add`s the test plan after the build, and git refuses to add an
+    ignored path, which would stop the job.
+  - Take criterion 37's proof right after the commit.
+  - Never run `git add -A` or `git add .`: the docs and `.playwright-mcp/`
+    are untracked now.
+- Done when: acceptance criteria 37
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
@@ -2045,7 +2305,9 @@ reach the server. Trip 6 opens every link in a rendered doc in a new tab,
 bare URLs and relative file links included, and keeps an encoded `//host`
 link as plain text.
 Cycle 2 makes an email address in a rendered doc a `mailto:` link over its
-text.
+text. Cycle 3 changes nothing a user sees in the app: it fixes and tests
+`internal/git` and drops this job's docs from the branch. ux and ui stay
+because the branch as a whole rebuilds the dashboard.
 
 ## Changes
 - Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
@@ -2086,6 +2348,12 @@ text.
 - Trip-6 build judge findings (`trip-6/build-judge.md`): none, so no task
 - `feedback-1.md`, "mailto link on top of the text", the human's answer to the trip-6 build judge's question 1: T21; criterion 14 changes and criterion 32 is new; requirement 7, the requirements' Decisions and design §9 are amended
 - Trip-6 build judge question 2, a toast on a GET that gets no answer: `feedback-1.md` doesn't answer it; no task, and T19's `[behaviour]` assumption stays
+- `feedback-2.md` item 1, this job's docs are on the branch: T23; requirement 19 changes, requirement 20 and criterion 37 are new; the requirements (requirement 19, Decisions) and design (section 11's note, Risk 15, "Decided without asking") are amended
+- `feedback-2.md` item 2, `internal/git/git.go` has no tests: T22; requirement 21, criteria 33, 34 and 35
+- `feedback-2.md` item 3, `remoteGone` also matches `Repository not found`: T22; criterion 33
+- `feedback-2.md` item 4, `Rebase` calls every failure a conflict: T22; criterion 34
+- `feedback-2.md` item 5, `factoryOnly`'s `factory-proof/` exemption has no comment: T22; criterion 36
+- `feedback-2.md` note, "Verdict: mergeable" and the dashboard guards it checked: no task
 
 ## Run
-T21
+T22, T23

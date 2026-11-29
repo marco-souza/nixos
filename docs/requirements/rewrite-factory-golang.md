@@ -89,6 +89,12 @@ must be rebased onto `f7fb2cf` before the build.
     `README.md` change only where the new CLI, config, state or toolchain
     needs it (for example, `AGENTS.md` no longer says to run `bun test` for
     `stow/factory`).
+19. This PR adds no `docs/` folder to main. This job's own docs
+    (`docs/*/rewrite-factory-golang.md`), which the TS factory driving the
+    job commits into its branch, are dropped from the branch. Whatever doc
+    the TS factory commits again after the last build is deleted before
+    merging.
+    Changed by feedback-2.md
 
 ## Out of scope
 
@@ -180,6 +186,15 @@ must be rebased onto `f7fb2cf` before the build.
   the plain text the old dashboard showed. A bare address and an `<…>`
   address are `mailto:` links, and so is a `[text](mailto:…)` link
   (feedback-1.md)
+- This job's own docs on the branch: the PR review found that `docs/` holds
+  about 5.1k lines of this job's generated docs while main has none, and
+  asked to "Drop them from the PR or confirm that's intended", then "Fix
+  them all!". The docs are dropped from the branch. This replaces the
+  design's plan to leave them for Marco to delete at merge. The review's
+  other items are fixes to `internal/git`: tests against a temp repo,
+  `remoteGone` matching only a missing remote ref, `Rebase` calling only a
+  real conflict a conflict, and a comment on why `factoryOnly` lets proof
+  refs through (feedback-2.md)
 
 ## Access
 
