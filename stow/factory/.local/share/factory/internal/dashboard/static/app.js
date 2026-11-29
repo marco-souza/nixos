@@ -9,6 +9,8 @@ const needed = new Set() // ids that needed the human at the last poll
 let scanned = false
 let follow = false
 let opened = [] // ids of <details> open before a poll swap
+// What the drawer remembers: the job on show, the last tab, and one pick per tab.
+const drawer = { job: '', tab: 'timeline', pick: {} }
 
 function toast(title, text, kind = '', id = '') {
   const el = document.createElement('div')
@@ -24,15 +26,18 @@ function toast(title, text, kind = '', id = '') {
   el.append(body)
   el.addEventListener('click', () => {
     el.remove()
-    if (id) openJob(`/jobs/${encodeURIComponent(id)}?tab=timeline`)
+    if (id) openJob(`/jobs/${encodeURIComponent(id)}`)
   })
   $('toasts').prepend(el)
   while ($('toasts').children.length > 5) $('toasts').lastElementChild.remove()
   setTimeout(() => el.remove(), kind === 'error' || kind === 'human' ? 15000 : 7000)
 }
 
+// A URL that names no tab opens on the last one used.
 function openJob(url) {
-  htmx.ajax('GET', url, { target: '#drawer', indicator: '#drawer-spin' })
+  const u = new URL(url, location.origin)
+  if (!u.searchParams.has('tab')) u.searchParams.set('tab', drawer.tab)
+  htmx.ajax('GET', u.pathname + u.search, { target: '#drawer', indicator: '#drawer-spin' })
 }
 
 function setDrawer(open) {
@@ -46,6 +51,9 @@ function setDrawer(open) {
   } else {
     // The opener may have been replaced by a poll: go by its id now, else to the job's first card.
     const back = $(opener.id) ?? document.querySelector(`[data-card][data-job="${CSS.escape(opener.job)}"]`)
+    // Closing forgets the job and its picks, and keeps the last tab.
+    drawer.job = ''
+    drawer.pick = {}
     // Emptying the drawer stops every poll inside it.
     $('drawer').replaceChildren()
     back?.focus()
@@ -81,7 +89,7 @@ function notify(id, text) {
   const n = new Notification(`${id} needs you`, { body: text, tag: `factory-${id}` })
   n.onclick = () => {
     window.focus()
-    openJob(`/jobs/${encodeURIComponent(id)}?tab=timeline`)
+    openJob(`/jobs/${encodeURIComponent(id)}`)
   }
 }
 
@@ -101,11 +109,21 @@ htmx.on('htmx:afterRequest', (e) => {
   $('sync').classList.toggle('text-error', !ok)
 })
 
-// The drawer's poll marks the item the reader has picked.
+// The drawer's poll marks the item the reader has picked; a tab button asks for the one its tab had.
 htmx.on('htmx:configRequest', (e) => {
-  if (e.detail.elt.id !== 'drawer-poll') return
-  const pick = document.querySelector('#drawer-list .pick[aria-current="true"]')
-  if (pick?.dataset.pick) e.detail.parameters.pick = pick.dataset.pick
+  const elt = e.detail.elt
+  let pick = ''
+  if (elt.id === 'drawer-poll') pick = document.querySelector('#drawer-list .pick[aria-current="true"]')?.dataset.pick
+  else if (elt.matches('[role="tab"]')) pick = drawer.pick[elt.id.replace(/^tab-/, '')]
+  if (pick) e.detail.parameters.pick = pick
+})
+
+// A POST that got no answer at all: the dashboard is gone.
+htmx.on('htmx:sendError', (e) => {
+  const d = e.detail
+  if (d.requestConfig?.verb !== 'post') return
+  const m = /^\/jobs\/([^/]+)\/([^/]+)$/.exec(d.pathInfo?.requestPath ?? d.requestConfig.path)
+  if (m) toast('Not done', `${m[2]} ${decodeURIComponent(m[1])}: can't reach the dashboard`, 'error')
 })
 
 htmx.on('htmx:beforeSwap', (e) => {
@@ -139,6 +157,16 @@ function revealPick(side) {
   if (c.bottom > s.bottom || c.top < s.top) side.scrollTop += c.top - s.top - 8
 }
 
+// Reads the job, tab and pick off a fresh drawer. A different job starts with no picks.
+function syncDrawer(root) {
+  const job = root.querySelector('#drawer-root')?.dataset.drawer ?? ''
+  if (job !== drawer.job) drawer.pick = {}
+  drawer.job = job
+  drawer.tab = root.querySelector('[role="tab"][aria-selected="true"]')?.id.replace(/^tab-/, '') ?? drawer.tab
+  const pick = root.querySelector('#drawer-list [aria-current="true"]')?.dataset.pick
+  if (pick) drawer.pick[drawer.tab] = pick
+}
+
 htmx.on('htmx:afterSettle', (e) => {
   scan()
   applyMod(document)
@@ -147,6 +175,7 @@ htmx.on('htmx:afterSettle', (e) => {
   const t = e.detail.target
   if (t?.id === 'drawer' && t.querySelector('#drawer-root')) {
     setDrawer(true)
+    syncDrawer(t)
     const side = t.querySelector('nav#drawer-list')
     if (side) revealPick(side)
     follow = t.querySelector('#view')?.dataset.tab === 'logs'
@@ -166,7 +195,10 @@ document.addEventListener('click', (e) => {
   const dlg = e.target.closest('[data-dialog]')
   if (dlg) return $(dlg.dataset.dialog).showModal()
   const pick = e.target.closest('.pick')
-  if (pick && !pick.disabled) for (const p of pick.closest('nav').querySelectorAll('.pick')) p.setAttribute('aria-current', String(p === pick))
+  if (pick && !pick.disabled) {
+    for (const p of pick.closest('nav').querySelectorAll('.pick')) p.setAttribute('aria-current', String(p === pick))
+    if (pick.dataset.pick) drawer.pick[drawer.tab] = pick.dataset.pick
+  }
   // A click on a card opens its job, unless it hit a control or ended a text selection.
   const card = e.target.closest('[data-card]')
   if (card && !e.target.closest('button, a, textarea, input, label, summary, details') && !String(getSelection())) openJob(card.dataset.open)

@@ -1,7 +1,7 @@
 {{define "chips"}}{{with .Chips}}<div class="flex flex-wrap items-center gap-1" aria-label="{{.Label}} verdicts"><span class="text-xs opacity-60">{{.Label}}</span>{{range .Chips}}<span class="{{.Class}}" title="{{.Name}}: {{.Verdict}}">{{.Text}} {{.Mark}}</span>{{end}}</div>{{end}}{{end}}
 
 {{define "ticket"}}
-<article id="t-{{.ID}}" tabindex="0" class="ticket card border border-warning/70 bg-base-100 shadow k-{{.Kind}}" data-card="{{.ID}}" data-job="{{.ID}}" data-stage="{{.Stage}}" data-needs="1" data-title="{{.Title}}" data-open="/jobs/{{pathEscape .ID}}?tab=timeline" aria-label="{{.ID}}: {{.Title}}">
+<article id="t-{{.ID}}" tabindex="0" class="ticket card border border-warning/70 bg-base-100 shadow k-{{.Kind}}" data-card="{{.ID}}" data-job="{{.ID}}" data-stage="{{.Stage}}" data-needs="1" data-title="{{.Title}}" data-open="/jobs/{{pathEscape .ID}}" aria-label="{{.ID}}: {{.Title}}">
   <div class="card-body gap-2 p-4">
     <div class="flex flex-wrap items-center gap-1.5">
       <span class="font-mono text-xs opacity-70">{{.ID}}</span>
@@ -43,7 +43,7 @@
 {{end}}{{end}}
 
 {{define "card"}}
-<article id="c-{{.ID}}" tabindex="0" class="card border border-base-content/15 bg-base-100 shadow-sm{{if .Final}} card-final{{end}}" data-card="{{.ID}}" data-job="{{.ID}}" data-stage="{{.Stage}}" data-open="/jobs/{{pathEscape .ID}}?tab=timeline" aria-label="{{.ID}}: {{.Feature}}">
+<article id="c-{{.ID}}" tabindex="0" class="card border border-base-content/15 bg-base-100 shadow-sm{{if .Final}} card-final{{end}}" data-card="{{.ID}}" data-job="{{.ID}}" data-stage="{{.Stage}}" data-open="/jobs/{{pathEscape .ID}}" aria-label="{{.ID}}: {{.Feature}}">
   <div class="card-body gap-1.5 p-3">
     <div class="flex flex-wrap items-center gap-1.5">
       <span class="font-mono text-xs opacity-70 [overflow-wrap:anywhere]">{{.ID}}</span>

@@ -173,14 +173,27 @@ func TestDocPathsStayInTheJobFolder(t *testing.T) {
 
 func TestMarkdownIsSafe(t *testing.T) {
 	f := newFixture(t)
-	f.writeDoc(t, "docs/design.md", "# Design\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) and [ok](https://example.com)\n\n<img src=x onerror=alert(1)>\n\n![shot](proof/a.png) [rel](../x.md)\n")
+	f.writeDoc(t, "docs/design.md", "# Design\n\n<script>alert(1)</script>\n\n[bad](javascript:alert(1)) and [ok](https://example.com) and [far](//evil.example/x)\n\n<img src=x onerror=alert(1)>\n\n<javascript:alert(2)>\n\na <b onclick=alert(1)>tag</b> mid-line\n\n![shot](proof/a.png) [rel](../x.md)\n")
 	body := f.do(t, http.MethodGet, "/jobs/"+jobID+"/doc?path=docs/design.md", nil).Body.String()
-	for _, bad := range []string{"<script", "javascript:", "onerror", "<img src=x"} {
+	for _, bad := range []string{"<script", "<img src=x", "<b onclick", "raw HTML omitted", `href=""`, `href="javascript`, `href="//`} {
 		if strings.Contains(body, bad) {
 			t.Errorf("rendered doc contains %q:\n%s", bad, body)
 		}
 	}
-	for _, want := range []string{`href="https://example.com"`, `/jobs/` + jobID + `/file?path=docs%2Fproof%2Fa.png`} {
+	for _, want := range []string{
+		"&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;img src=x onerror=alert(1)&gt;", "&lt;b onclick=alert(1)&gt;",
+		"bad", "far", `href="https://example.com"`, `/jobs/` + jobID + `/file?path=docs%2Fproof%2Fa.png`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rendered doc lacks %q:\n%s", want, body)
+		}
+	}
+	for _, label := range []string{"bad", "far", "javascript:alert(2)"} {
+		if regexp.MustCompile(`<a [^>]*>` + regexp.QuoteMeta(label) + `</a>`).MatchString(body) {
+			t.Errorf("%q is still inside an <a>:\n%s", label, body)
+		}
+	}
+	for _, want := range []string{`href="https://example.com" target="_blank"`, `<a href="/jobs/` + jobID + `/file?path=x.md">rel</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("rendered doc lacks %q:\n%s", want, body)
 		}
