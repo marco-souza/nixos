@@ -41,7 +41,7 @@ asking" list is settled for this spec. In short:
   daisyUI 5, plus a small `app.js` (§9, API, UI).
 - Toolchain and tests are in §10. Docs and skills are in §11.
 
-Two corrections to the design, found while planning:
+Three corrections to the design, found while planning:
 
 - `app` imports `driver` (`app.New` calls `driver.GrillTurn`), and `driver`
   needs `Deps`. Go forbids that cycle, so the `Deps` struct lives in a leaf
@@ -50,6 +50,15 @@ Two corrections to the design, found while planning:
   (`lefthook run --help`, lefthook 2.2.3). Every `lefthook run` in this spec
   carries `--no-auto-install`, and `AGENTS.md` says so (T9). Nobody but
   Marco installs the hooks.
+- Design §9 says goldmark "drops raw HTML and dangerous URLs by default",
+  and its "Decided without asking" says goldmark's safe defaults replace
+  `safeUrl`/`safeHref`. They don't do what those did. goldmark deletes raw
+  HTML (it writes `<!-- raw HTML omitted -->`) and keeps an unsafe link as
+  `<a href="">`. The reference escaped all text and rendered an unsafe link
+  as its label (`dashboard.html:527-568`), and tech discovery Risk 11 says
+  the server renderer must do the same. So raw HTML shows as escaped text,
+  and a link that `safeHref` would refuse renders as its label. goldmark
+  stays the renderer (trip-4 validation judge, finding 1; T19).
 
 Agents never run `./stow.sh`, `make switch|boot|mac|update|hardware`,
 `lefthook install`, or `mise run install` without `FACTORY_BIN_DIR` set to a
@@ -87,6 +96,23 @@ adds it (`internal/dashboard/templates/page.html:7`). The reference's
 `revealPick` was dropped, so "Read why" at 390 px opens Trips with the
 picked file out of sight. T17 fixes the code as it is now. T18 retakes the
 proof of criteria 15 and 16, which change; no number moves.
+
+Revision, trip 5: T17 is built (`5e2080c`), T18 took its proof, and the job
+reached validation. The validation judge (`trip-4/validation-judge.md` in
+the job folder) failed it on three parity gaps and asked no product
+question, so the requirements and design stand, apart from the Markdown
+correction above:
+
+- rendered Markdown deletes raw HTML and keeps a `javascript:` link as a
+  live `<a href="">` (`internal/dashboard/markdown.go:79-88`);
+- the drawer forgets a tab's pick when you switch tabs, and always opens on
+  Timeline (`internal/dashboard/templates/drawer.html:37`,
+  `internal/dashboard/templates/job.html:4,46`);
+- an action that can't reach the server fails with no message
+  (`internal/dashboard/static/app.js:111-117`).
+
+T19 fixes all three on the code as it is now and takes their proof.
+Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
 
 ## Requirements
 
@@ -270,8 +296,17 @@ proof of criteria 15 and 16, which change; no number moves.
     - a POST with a foreign Origin, or without `X-Factory: 1`, gets 403;
     - doc and file paths outside the job folder, a symlink escape included,
       get 403, and a missing file gets 404;
-    - a doc containing `<script>` and a `javascript:` link renders with
-      neither;
+    - a rendered doc shows raw HTML, inline and block, as escaped text:
+      `<script>alert(1)</script>` and `<img src=x onerror=alert(1)>` come
+      out as `&lt;script&gt;alert(1)&lt;/script&gt;` and
+      `&lt;img src=x onerror=alert(1)&gt;`, with no `<script` or
+      `<img src=x` tag and no `raw HTML omitted` comment
+      (`TestMarkdownIsSafe`);
+    - in the same test, a link or autolink whose destination isn't http(s)
+      with a host, relative or `#` (`javascript:`, `//host`) renders as its
+      label text, with no `<a>` around it and no `href=""`. An `https://`
+      link still opens in a new tab, and relative links and images still
+      point at the job's file endpoint;
     - approve and retry get 409 while a live driver holds the lock;
     - every response carries
       `Content-Security-Policy: default-src 'self'; img-src 'self' data:` and
@@ -521,6 +556,51 @@ proof of criteria 15 and 16, which change; no number moves.
       declaration;
     - `grep -rn CommitPaths internal` prints nothing.
     Proof: output of those commands
+29. In the drawer, a doc's raw HTML shows as text and an unsafe link is
+    plain text. Check: in the demo (`mise run demo`), open `dark-mode`'s
+    drawer, then Docs, then tech discovery:
+    - the second Findings bullet reads
+      `A review once shipped this in a comment: <img src=x onerror=alert(1)> (it must show as text).`,
+      tag included;
+    - the fenced `<script>` block shows as code;
+    - in Risks, "Old prototype" is plain text with no link style, and a
+      click on it neither reloads the page nor closes the drawer, while
+      "the issue" is a link that opens in a new tab;
+    - no alert opens, and the console shows no CSP error.
+    Proof: screenshot of that doc in the drawer; the Risks bullet's
+    `outerHTML` as the browser tool reports it
+30. The drawer remembers each tab's pick while it stays on one job, and
+    opens on the last tab used, as the reference's `drawer.pick` and
+    `drawer.tab` do (`dashboard.html:1294-1320`). Check: in the demo:
+    - open `rate-limit`'s drawer, click Docs and pick `design`, click
+      Timeline, then Docs: `design` is still picked and shown. Then on
+      Trips, pick a file other than the default, press → and ← on the tab
+      bar to leave and come back: the same file is picked and shown;
+    - press Esc and open another job's card: it opens on Trips, the last
+      tab used, with that job's default pick;
+    - "Read why" opens its tab at the reason file, and "Open logs" opens
+      Logs, whatever tab was used last;
+    - closing the drawer forgets the picks: reopening `rate-limit` shows
+      each tab's default pick.
+    In the module folder,
+    `grep -n 'tab=timeline' internal/dashboard/templates/job.html internal/dashboard/static/app.js`
+    prints nothing.
+    Proof: screenshots of Docs with `design` picked before and after the
+    round trip through Timeline, of Trips after the ←/→ round trip, and of
+    the second job's drawer opened on Trips; the URL of the tab request
+    that brought Docs back, with its `pick=` parameter, from the browser
+    tool's request list; output of the `grep`
+31. An action that gets no answer from the dashboard says so. Check: in the
+    demo, with the page open, stop the demo server, then:
+    - click Approve on the `search-filters` ticket: an error toast
+      titled `Not done` reads `approve <id>: can't reach the dashboard`,
+      and the button is enabled again;
+    - type a note in a Feedback box and send it: the toast reads
+      `feedback <id>: can't reach the dashboard`, and the note stays in the
+      box.
+    Proof: screenshot of the board with the Approve toast and the red
+    "Reconnecting…" dot; screenshot of the Feedback toast with the note
+    still in its box
 
 ## Out of scope
 
@@ -563,6 +643,18 @@ proof of criteria 15 and 16, which change; no number moves.
   and the `tab-<name>` ids.
 - Changing what the board's `sig` covers. Cards and tickets show ages, so
   it ticks with them.
+- Changing how images render. Relative ones keep going through the file
+  endpoint, and the CSP blocks the rest. The `safeHref` rule is for links.
+- Keeping the drawer's picks or last tab across a page reload, or the picks
+  across a close: the reference kept both in memory, and its close forgot
+  the picks.
+- Any server change for the drawer's picks: `drawer` already honours
+  `pick`.
+- The notes the trip-4 validation judge dismissed (its `## Dismissed`): two
+  clicks through the scrim, the old tab's underline on a slow network, the
+  toast over the drawer's ✕, the id twice in a toast, the csv-export seed's
+  trips, the age badge wrap, C29's wording, the `FAKE_GH_DIR` step of the
+  test plan, and `README.md:53`.
 
 ## Assumptions
 
@@ -666,6 +758,29 @@ proof of criteria 15 and 16, which change; no number moves.
 - [impl] The proof of criteria 15 and 16 is retaken in full by a second
   builder (T18), as in trip 3: both criteria change, and their proof is
   about thirty files.
+- [impl] Raw HTML is escaped by a goldmark node renderer for
+  `ast.KindRawHTML` and `ast.KindHTMLBlock` that wins over the HTML
+  renderer's own, and unsafe links are unwrapped in the existing `links`
+  transformer. No new dependency, and `html.WithUnsafe` stays unset. A
+  hand-written sanitiser is what the design rejected.
+- [impl] An HTML block renders as one `<p>` of its escaped source: the
+  reference rendered such lines as a paragraph of text.
+- [behaviour] An email address that GFM turns into a `mailto:` link renders
+  as plain text: `safeHref` allows only http(s), relative and `#`, and the
+  reference never linked emails.
+- [impl] The drawer's job, picks and last tab live in `app.js`, as the
+  reference's `drawer.id`, `drawer.pick` and `drawer.tab` did
+  (`dashboard.html:1285,1294-1320`). The server already honours `pick`.
+- [behaviour] An action that gets no answer toasts `Not done` with
+  `<action> <id>: can't reach the dashboard`, next to the refused action's
+  `Not done` toast. Only the four POST actions (approve, retry, feedback,
+  discard) get it. A GET that gets no answer (a card, a tab, "Read why")
+  still shows only the red "Reconnecting…" dot: the finding and the design
+  name actions, so this is the narrowest reading.
+- [impl] Criteria 29 to 31 are new instead of changes to 16 and 17, so the
+  proof of 16 and 17 stays valid and only the new behaviour is captured.
+- [impl] One task (T19) fixes the three findings and takes their proof:
+  about six screenshots, against about thirty for T18.
 
 ## Tasks
 
@@ -1516,6 +1631,106 @@ proof of criteria 15 and 16, which change; no number moves.
     file and in your build notes.
 - Done when: acceptance criteria 15, 16
 
+### T19: Escape raw HTML, keep the drawer's picks and tab, toast unreachable actions
+- Specialist: frontend
+- Files: `internal/dashboard/markdown.go`,
+  `internal/dashboard/server_test.go`, `internal/dashboard/static/app.js`,
+  `internal/dashboard/templates/job.html`, `README.md` (module folder)
+- Pattern: Markdown: goldmark with the GFM extension and the `links` AST
+  transformer in `internal/dashboard/markdown.go`, with `html.WithUnsafe`
+  never set; safe links: the reference's `safeUrl` and `safeHref`
+  (`git show f7fb2cf:stow/factory/.local/share/factory/dashboard.html`,
+  `:527-540`); UI: `internal/dashboard/templates/*.html` with htmx 2, plus
+  `internal/dashboard/static/app.js`; toasts: `toast()` in `app.js`, as the
+  refused action's toast in `htmx:beforeSwap`; tests:
+  `internal/dashboard/server_test.go`. Drawer parity is checked against
+  `dashboard.html:1285,1294-1320` (`drawer.pick`, `drawer.tab`).
+- Does:
+  - Trip-4 validation judge finding 1 (`markdown.go:79-88`,
+    `server_test.go:174-188`):
+    - add `safeHref(dest string) bool`, ported from the reference. False
+      for any control character (U+0000 to U+001F, U+007F), and for a
+      destination that starts with two of `/` and `\` (`//host`, `/\host`,
+      `\host`). With a scheme, true only for `http://` or `https://`
+      followed by a character other than `/`, with no space. Otherwise
+      (relative, `/path`, `#frag`) true;
+    - in the `links` transformer, check each destination before `rewrite`.
+      A `*ast.Link` that fails is replaced by its children, in place, with
+      no `<a>`. A `*ast.AutoLink` that fails (`<javascript:…>`, and an
+      email autolink, which renders as `mailto:`) is replaced by
+      `ast.NewString` of its label, which the renderer escapes. Collect the
+      nodes during the walk and replace them after it;
+    - add a `renderer.NodeRenderer` for `ast.KindRawHTML` and
+      `ast.KindHTMLBlock`, registered with
+      `goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(…, 100)))`.
+      goldmark registers renderers from the highest priority value down,
+      so a value below the HTML renderer's 1000 wins. Inline raw HTML
+      writes each segment through `util.EscapeHTML`. An HTML block writes
+      `<p>`, its lines and its closure line escaped, then `</p>`;
+    - fix the comment on `render` and the `#nosec G203` note: raw HTML is
+      escaped, and unsafe links render as text;
+    - `TestMarkdownIsSafe`: keep the fixture's lines, and add
+      `[far](//evil.example/x)`, `<javascript:alert(2)>` and
+      `a <b onclick=alert(1)>tag</b> mid-line`. Assert criterion 14's
+      rules. The body holds `&lt;script&gt;alert(1)&lt;/script&gt;`,
+      `&lt;img src=x onerror=alert(1)&gt;` and `&lt;b onclick=alert(1)&gt;`.
+      It holds none of `<script`, `<img src=x`, `<b onclick`,
+      `raw HTML omitted`, `href=""`, `href="javascript` and `href="//`.
+      `bad` and `far` are there, and no `<a` holds them (a regexp such as
+      `<a [^>]*>bad</a>` doesn't match). The `https://example.com` link
+      and the rewritten relative image and link stay. Don't fail on the
+      bare words `onerror` or `javascript:`, since escaped text holds them.
+  - Finding 2 (`templates/drawer.html:37`, `handlers.go:168-172`,
+    `static/app.js:105-108`, `templates/job.html:4,46`):
+    - `app.js` keeps the drawer's state as the reference does: the job on
+      show, the last tab, and one pick per tab. The last tab starts as
+      Timeline. After each swap into `#drawer`, it reads the job from
+      `#drawer-root[data-drawer]`, the tab from the selected
+      `[role="tab"]` and the pick from `#drawer-list [aria-current="true"]`.
+      A different job empties the picks first. A click on an enabled
+      `.pick` stores it for the current tab. Closing the drawer forgets the
+      job and the picks, and keeps the last tab;
+    - in `htmx:configRequest`, a request from a `[role="tab"]` button adds
+      `pick` with that tab's stored pick, when there is one. ←/→ click the
+      tab, so they go the same way. The poll keeps sending the current
+      pick;
+    - cards and tickets get `data-open="/jobs/<id>"`, with no tab.
+      `openJob(url)` adds `tab=<last tab>` when the URL names none. Toast
+      and notification clicks call it the same way. "Read why" and "Open
+      logs" keep naming their tab;
+    - change nothing on the server: `drawer` already honours `pick`, and a
+      missing `tab` means Timeline.
+  - Finding 3 (`static/app.js:111-117`): on `htmx:sendError` for a POST,
+    show a `Not done` toast of kind `error` that reads
+    `<action> <id>: can't reach the dashboard`. Take `<id>` and `<action>`
+    from the request path, `/jobs/<id>/<action>`. htmx 2.0.11 fires
+    `htmx:sendError` when a request gets no response.
+  - Package `README.md`, the "Dashboard" convention (`README.md:231-232`):
+    Markdown goes through goldmark, raw HTML shows as escaped text, and a
+    link whose destination isn't http(s), relative or `#` shows as its
+    label.
+  - Check in a browser against a demo built from HEAD: `mise run demo` in
+    the module folder, or
+    `go run ./internal/testkit/demo -dir <folder> -port <free port>` when
+    8000 is taken. Never use the factory's Target or any other server that
+    was already running. Take the proof of criteria 29, 30 and 31 there:
+    - criterion 31 needs the server stopped with the page open: stop the
+      demo process you started, then click;
+    - the request list and `outerHTML` come from the browser tool;
+    - no screenshot may show a toast that its criterion doesn't expect.
+  - While there, check that the change to `app.js` broke nothing that
+    criteria 15 and 16 prove: ←/→ leave focus on the active tab, Esc
+    returns focus to the opener, and at 390 px "Read why" on the
+    escalation ticket still shows its pick in the Trips strip. Write what
+    you saw in your build notes. Their proof isn't retaken.
+  - `go test -race ./internal/dashboard/`, `mise run check` and
+    `go test -race -count=1 ./...` in the module folder must pass. Retake
+    the proof of criteria 14 and 22, replacing the stale files.
+  - Commit only the files you changed, by name. The untracked
+    `.playwright-mcp/` folder at the worktree root comes from the browser
+    tool: never commit it.
+- Done when: acceptance criteria 14, 22, 29, 30, 31
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
@@ -1523,7 +1738,10 @@ board, tickets, drawer, toasts and shortcuts change. The CLI gains
 `--harness`, and status output changes for multi-line reasons. This trip
 stops the drawer re-rendering when nothing in it changed, shows the
 needs-you count in the tab title from the first load, and scrolls the
-picked file into view when the drawer opens or a tab switches.
+picked file into view when the drawer opens or a tab switches. Trip 5
+shows a doc's raw HTML as text and unsafe links as plain text, keeps each
+drawer tab's pick and the last tab used, and toasts an action that can't
+reach the server.
 
 ## Changes
 - Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
@@ -1552,6 +1770,10 @@ picked file into view when the drawer opens or a tab switches.
 - Trip-3 finding 3, the picked item isn't revealed when the drawer opens or a tab switches: T17; criterion 15 gains the check, and Out of scope no longer dismisses the Trips strip at 390 px; proof by T18
 - Trip-3 stale `ac16-network-204.txt`, taken on an idle job: T18
 - Trip-3 note that an APPROVE will still escalate (new dependencies, hooks, build config, blueprint, the pi browser assumption): no task, since it is for the human
+- Trip-4 validation judge finding 1, rendered Markdown deletes raw HTML and keeps a `javascript:` link live (`trip-4/validation-judge.md`): T19; criterion 14 changes, criterion 29 is new, and Context records the design correction
+- Trip-4 validation finding 2, the drawer forgets a tab's pick and always opens on Timeline: T19; criterion 30 is new
+- Trip-4 validation finding 3, an action that can't reach the server fails silently: T19; criterion 31 is new
+- Trip-4 validation note that the trip-4 build judge's questions aren't escalated again: no task
 
 ## Run
-T17, T18
+T19
