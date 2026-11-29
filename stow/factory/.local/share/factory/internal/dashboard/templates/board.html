@@ -1,0 +1,40 @@
+{{define "counts"}}<p id="counts" class="text-sm opacity-80" aria-live="polite"{{if .OOB}} hx-swap-oob="true"{{end}}><span{{if .Needs}} class="text-warning"{{end}}><b>{{.NeedsCount}}</b>{{if eq .NeedsCount 1}} needs you{{else}} need you{{end}}</span> · <b>{{.Running}}</b> running · <b>{{.Done}}</b> done</p>{{end}}
+
+{{define "title"}}{{if .Needs}}({{.NeedsCount}}) {{end}}Software Factory – {{.Project}}{{end}}
+
+{{define "board"}}{{if .OOB}}{{template "counts" .}}<title>{{template "title" .}}</title>{{end}}
+<div id="board" hx-get="/board?sig={{.Sig}}" hx-trigger="every 2s" hx-swap="outerHTML" hx-disinherit="hx-swap" aria-label="Pipeline">
+  <section class="mb-7 mt-3" aria-labelledby="needs-h">
+    <div class="mb-3 flex items-baseline gap-2"><h2 id="needs-h" class="text-base font-bold">Needs you</h2><span class="badge badge-warning badge-sm">{{.NeedsCount}}</span></div>
+    {{if .Needs}}
+    <div class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(min(390px,100%),1fr))] items-start">
+      {{range .Needs}}{{template "ticket" .}}{{end}}
+    </div>
+    {{else if .Empty}}
+    <p class="rounded-box border border-dashed border-base-content/30 p-4 opacity-70">No jobs yet. Start one with <code>factory new "&lt;feature&gt;"</code>.</p>
+    {{else}}
+    <p class="rounded-box border border-dashed border-base-content/30 p-4 opacity-70">Nothing needs you. The factory is on it.</p>
+    {{end}}
+  </section>
+  <section class="grid gap-5 md:grid-cols-5" aria-label="Pipeline columns">
+    {{range .Columns}}
+    <div class="min-w-0">
+      <div class="col-head col-{{.Name}} mb-3 flex items-center gap-2 pt-2">
+        <h2 class="text-sm font-semibold">{{.Name}}</h2><span class="badge badge-ghost badge-sm">{{len .Jobs}}</span>
+      </div>
+      <div class="grid gap-3">
+        {{range .Jobs}}{{template "card" .}}{{else}}<p class="px-0.5 py-2 text-sm opacity-60">{{.Empty}}</p>{{end}}
+        {{if eq .Name "Done"}}
+        {{if or .Discarded $.ShowDiscarded}}
+        <label class="label cursor-pointer justify-start gap-2 text-sm">
+          <input id="show-discarded" type="checkbox" name="discarded" value="1" class="toggle toggle-sm" hx-get="/board" hx-trigger="change" hx-target="#board" hx-swap="outerHTML"{{if $.ShowDiscarded}} checked{{end}}>
+          Show discarded ({{len .Discarded}})
+        </label>
+        {{if $.ShowDiscarded}}{{range .Discarded}}{{template "card" .}}{{end}}{{end}}
+        {{end}}
+        {{end}}
+      </div>
+    </div>
+    {{end}}
+  </section>
+</div>{{end}}

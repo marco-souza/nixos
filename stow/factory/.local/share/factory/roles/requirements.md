@@ -1,7 +1,7 @@
 ---
 name: requirements
 description: Grills the human, one question per turn, about what a feature request should do and why, then writes the requirements doc.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

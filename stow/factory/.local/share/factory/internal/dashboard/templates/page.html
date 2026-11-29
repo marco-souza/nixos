@@ -1,0 +1,59 @@
+{{define "page"}}<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"attributesToSettle":["class","width","height"]}'>
+<title>{{template "title" .}}</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js"></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body class="min-h-screen bg-base-200 text-base-content" hx-headers='{"X-Factory":"1"}' hx-include="#show-discarded">
+<header class="flex flex-wrap items-center gap-x-5 gap-y-2 px-4 pt-5 pb-1 sm:px-8">
+  <h1 class="text-xl font-bold tracking-tight">Software Factory <span class="font-medium opacity-60">– {{.Project}}</span></h1>
+  {{template "counts" .}}
+  <div class="ml-auto flex items-center gap-3">
+    <span id="sync" class="flex items-center gap-2 text-xs opacity-80" role="status"><span id="sync-dot" class="status status-success"></span><span id="sync-text">Live</span></span>
+    <button id="notify-btn" class="btn btn-sm" type="button" hidden>Notify me</button>
+    <button class="btn btn-sm btn-circle" type="button" data-dialog="help" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">?</button>
+  </div>
+</header>
+
+<main class="px-4 pb-10 pt-2 sm:px-8">
+{{template "board" .}}
+</main>
+
+<div id="toasts" class="toast toast-top toast-end z-50" aria-live="polite"></div>
+
+<div id="overlay" class="overlay" inert>
+  <div class="scrim" data-close></div>
+  <aside class="sheet" role="dialog" aria-modal="true" aria-label="Job">
+    <button class="btn btn-sm btn-circle btn-ghost sheet-close" type="button" data-close aria-label="Close">✕</button>
+    <span id="drawer-spin" class="loading loading-spinner loading-sm htmx-indicator sheet-spin" aria-hidden="true"></span>
+    <div id="drawer" class="sheet-content"></div>
+  </aside>
+</div>
+
+<dialog id="help" class="modal" aria-labelledby="help-h">
+  <div class="modal-box">
+    <h2 id="help-h" class="mb-3 text-lg font-bold">Keyboard shortcuts</h2>
+    <table class="table table-sm mb-4">
+      <tbody>
+        <tr><td><kbd class="kbd kbd-sm">j</kbd> <kbd class="kbd kbd-sm">k</kbd></td><td>Next and previous card</td></tr>
+        <tr><td><kbd class="kbd kbd-sm">Enter</kbd></td><td>Open the card's job</td></tr>
+        <tr><td><kbd class="kbd kbd-sm">a</kbd></td><td>Approve the card's job</td></tr>
+        <tr><td><kbd class="kbd kbd-sm">f</kbd></td><td>Write feedback for the card's job</td></tr>
+        <tr><td><kbd class="kbd kbd-sm mod">⌘</kbd> <kbd class="kbd kbd-sm">↵</kbd></td><td>Send the feedback</td></tr>
+        <tr><td><kbd class="kbd kbd-sm">Esc</kbd></td><td>Close the job or this help</td></tr>
+        <tr><td><kbd class="kbd kbd-sm">?</kbd></td><td>Show this help</td></tr>
+      </tbody>
+    </table>
+    <form method="dialog" class="modal-action"><button class="btn">Close</button></form>
+  </div>
+  <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>
+</dialog>
+</body>
+</html>
+{{end}}

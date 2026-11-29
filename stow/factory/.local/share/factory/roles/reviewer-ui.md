@@ -1,7 +1,7 @@
 ---
 name: reviewer-ui
 description: Reviews the job's branch for visual design consistency - styling system, spacing, hierarchy, contrast, themes, phone width - by looking at the pages in the browser.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 browser: true
 tier: high
 include: [_common]

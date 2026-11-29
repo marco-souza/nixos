@@ -9,12 +9,12 @@ The factory is the `factory` CLI. This skill only runs it and reports back.
 Run each command with Bash from the repo the user is in, and report the output
 in a few lines. Never edit `.factory/` files by hand.
 
-If `factory` is not found, tell the user to run `./stow.sh stow factory` from
-their nixos checkout (you never run it).
+If `factory` is not found, tell the user to run `mise run install` in
+`stow/factory/.local/share/factory` of their nixos checkout (you never run it).
 
 | User types | Run |
 | --- | --- |
-| `/factory <feature>` | `factory new -- "<feature>"`, then the grill below. Add `--base <branch>` or `--stack <PR#>` when the user names a branch or PR to start from |
+| `/factory <feature>` | `factory new -- "<feature>"`, then the grill below. Add `--base <branch>` or `--stack <PR#>` when the user names a branch or PR to start from, and `--harness pi` when the user asks for pi |
 | `/factory answer <job> [<text>]` | `factory answer <job> -- "<text>"`: resumes a grill (no text shows the pending question) |
 | `/factory status` | `factory status` |
 | `/factory approve <job>` | `factory approve <job>` |

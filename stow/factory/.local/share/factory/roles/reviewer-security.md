@@ -1,7 +1,7 @@
 ---
 name: reviewer-security
 description: Reviews the job's branch for security problems - access control, input handling, XSS, data exposure, payments and identity, abuse, secrets, dependencies, system config.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

@@ -1,7 +1,7 @@
 ---
 name: reporter
 description: Does a job whose deliverable is a report, not code (an audit, an analysis, a filled-in sheet or doc), and writes the report.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

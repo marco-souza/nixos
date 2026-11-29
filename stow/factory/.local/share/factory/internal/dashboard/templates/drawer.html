@@ -1,0 +1,55 @@
+{{define "drawer-head"}}<header id="drawer-head" class="border-b border-base-content/15 px-6 pb-3 pt-4"{{if .OOB}} hx-swap-oob="true"{{end}}>
+    <div id="drawer-poll" hidden hx-get="/jobs/{{pathEscape .Job.ID}}?tab={{.Tab}}&sig={{.Sig}}" hx-trigger="every 2s, actionDone from:body" hx-target="#drawer-list" hx-swap="innerHTML"></div>
+    <div class="flex flex-wrap items-center gap-1.5">
+      <span class="font-mono text-xs opacity-70">{{.Job.ID}}</span>
+      {{range .Job.Badges}}<span class="badge badge-ghost badge-sm">{{.}}</span>{{end}}
+    </div>
+    <h2 class="mb-2 mt-1 pr-12 text-lg font-bold leading-snug [overflow-wrap:anywhere]">{{if .Job.Feature}}{{.Job.Feature}}{{else}}No feature text{{end}}</h2>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm opacity-80">
+      <span class="font-semibold{{if .Job.Needs}} text-warning{{end}}">{{if .Job.Needs}}Needs you: {{.Job.Title}}{{else if .Job.Step}}{{.Job.Group}}: {{.Job.Step}}{{else}}{{.Job.Stage}}{{end}}</span>
+      <span class="font-mono text-xs">{{.Job.Branch}}</span>
+      {{if .Job.PR}}<a id="d-link-pr-{{.Job.ID}}" class="link" href="{{.Job.PR}}" target="_blank" rel="noopener noreferrer">PR {{.Job.PRNumber}}</a>{{end}}
+      {{if .Job.QAURL}}<a id="d-link-qa-{{.Job.ID}}" class="link" href="{{.Job.QAURL}}" target="_blank" rel="noopener noreferrer">QA env</a>{{end}}
+    </div>
+    {{if .Job.Hint}}<p class="mt-2 text-xs opacity-60 [overflow-wrap:anywhere]">Next: {{range .Job.Hint}}{{if .Code}}<code>{{.Text}}</code>{{else}}{{.Text}}{{end}}{{end}}</p>{{end}}
+    {{if .Job.Needs}}<div class="mt-3">{{template "actions" (actions .Job "d")}}</div>{{end}}
+  </header>{{end}}
+
+{{define "drawer-list"}}{{if eq .Tab "timeline"}}
+      {{if .Activity}}<ol class="activity">
+        {{range .Activity}}<li class="{{.Class}}"><time>{{.Time}}</time><span>{{.Text}}</span></li>{{end}}
+      </ol>{{else}}<p class="blank p-6">No activity yet.</p>{{end}}
+    {{else if eq .Tab "docs"}}
+      {{range .Docs}}<button type="button"{{if .Exists}} id="pick-{{.Path}}"{{end}} class="pick" data-pick="{{.Path}}" aria-current="{{if eq .Path $.Current}}true{{else}}false{{end}}"{{if .Exists}} hx-get="/jobs/{{pathEscape $.Job.ID}}/doc?path={{queryEscape .Path}}" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin"{{else}} disabled{{end}}>{{.Name}}{{if not .Exists}}<small>not yet</small>{{end}}</button>{{end}}
+    {{else if eq .Tab "trips"}}
+      {{range .Trips}}<h3>{{.Title}}</h3>
+        {{range .Files}}{{if .Path}}<button type="button" id="pick-{{.Path}}" class="pick" data-pick="{{.Path}}" aria-current="{{if eq .Path $.Current}}true{{else}}false{{end}}" hx-get="/jobs/{{pathEscape $.Job.ID}}/doc?path={{queryEscape .Path}}" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin">{{.Label}}{{if .Verdict}}<small class="verdict {{.Tone}}">{{.Verdict}}</small>{{end}}</button>{{else}}<button type="button" class="pick" disabled title="No file yet">{{.Label}}{{if .Verdict}}<small class="verdict {{.Tone}}">{{.Verdict}}</small>{{end}}</button>{{end}}{{end}}
+      {{end}}
+    {{else}}
+      {{range .Logs}}<button type="button" id="pick-{{.Name}}" class="pick font-mono" data-pick="{{.Name}}" aria-current="{{if eq .Name $.Current}}true{{else}}false{{end}}" hx-get="/jobs/{{pathEscape $.Job.ID}}/log?name={{queryEscape .Name}}&lines=500" hx-target="#view" hx-swap="innerHTML" hx-indicator="#drawer-spin">{{if .Running}}<span class="loading loading-spinner loading-xs text-info" title="Running" aria-label="running"></span>{{end}}{{.Name}}</button>{{end}}
+    {{end}}{{end}}
+
+{{define "drawer-poll"}}{{template "drawer-list" .}}{{template "drawer-head" .}}{{end}}
+
+{{define "drawer"}}<div id="drawer-root" class="sheet-root" data-drawer="{{.Job.ID}}">
+  {{template "drawer-head" .}}
+  <div role="tablist" class="tabs tabs-border px-3" aria-label="Job">
+    {{range .Tabs}}<button type="button" id="tab-{{.}}" role="tab" class="tab capitalize{{if eq . $.Tab}} tab-active{{end}}" aria-selected="{{eq . $.Tab}}" hx-get="/jobs/{{pathEscape $.Job.ID}}?tab={{.}}" hx-target="#drawer" hx-indicator="#drawer-spin">{{.}}</button>{{end}}
+  </div>
+  <div id="drawer-body" class="sheet-body" role="tabpanel">
+    {{if eq .Tab "timeline"}}
+      <div id="drawer-list">{{template "drawer-list" .}}</div>
+    {{else}}
+      <div class="split">
+        <nav id="drawer-list" class="side" aria-label="{{.Tab}}">{{template "drawer-list" .}}</nav>
+        <div id="view" class="view" data-tab="{{.Tab}}">{{template "pane" .Pane}}</div>
+      </div>
+    {{end}}
+  </div>
+</div>{{end}}
+
+{{define "pane"}}{{if .Missing}}<p class="blank">{{.Missing}}</p>{{else if .Poll}}{{template "log" .}}{{else}}<div class="md">{{.Body}}</div>{{end}}{{end}}
+
+{{define "log"}}<div class="log" role="log" hx-get="{{.Poll}}" hx-trigger="every 2s" hx-swap="outerHTML">
+  {{range .Lines}}{{if eq .Class "tool"}}<div class="tool">▸ <b>{{.Tool}}</b>{{if .Text}}  {{.Text}}{{end}}</div>{{else}}<div class="{{.Class}}">{{.Text}}</div>{{end}}{{else}}<p class="blank">Nothing logged yet.</p>{{end}}
+</div>{{end}}

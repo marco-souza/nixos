@@ -14,10 +14,11 @@ add a machine. Read it first.
 | `modules/nixos/desktop.nix`  | COSMIC desktop, audio, bluetooth, GUI apps                      |
 | `hosts/<name>/`              | `default.nix` + `hardware-configuration.nix` for each machine   |
 | `pkgs/`                      | Local derivations for software that isn't in nixpkgs (e.g. `orca-ide.nix`) |
-| `stow/factory/`              | The factory CLI (Bun + TypeScript), its roles and dashboard     |
+| `stow/factory/`              | The factory CLI (Go), its roles and dashboard                   |
 | `stow/<package>/`            | Dotfiles. Each package mirrors `$HOME` (`stow/zsh/.zshrc` → `~/.zshrc`) |
 | `stow.sh`                    | Wrapper around `stow` (`./stow.sh restow zsh`)                  |
 | `Makefile`                   | `switch`, `build`, `diff`, `update`, `check`, `mac`, `hardware` |
+| `lefthook.yml`               | Git hooks for the factory's Go files: fmt and lint on commit, tests on push |
 
 Agent configs live in stow packages too:
 
@@ -32,13 +33,19 @@ The factory lives in `stow/factory/`; the Claude and pi `factory` skills only wr
 
 Nothing to install. Nix fetches everything it needs on evaluation. Only if you
 touch `stow/pi/.pi/agent/scripts/task-pipeline/` run `bun install` in that folder.
-`stow/factory` needs no install to run tests (`bun install` only for editor types).
+`stow/factory` is Go: mise provides the toolchain (Go, golangci-lint, lefthook,
+tailwindcss, pinned in its `mise.toml`) and `mise run install` builds the
+binary. To check the install, run it with `FACTORY_BIN_DIR` set to a temp
+folder: `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install && "$d/factory" --help`.
 
 The symlinks in `$HOME` (`~/.claude/skills/factory`,
 `~/.pi/agent/...`) point at the **main checkout**, so edits in a worktree aren't
 live until they're merged. Never run `./stow.sh`, `make switch`, `make boot`,
-`make mac`, `make update` or `make hardware` from an agent: they change the
-running system, `$HOME` or `flake.lock`.
+`make mac`, `make update`, `make hardware`, `lefthook install` or
+`mise run install` without `FACTORY_BIN_DIR` from an agent: they change the
+running system, `$HOME`, `flake.lock`, the git hooks or the real
+`~/.local/bin`. Run `lefthook run <hook> --no-auto-install`, so it never
+installs hooks on its own.
 
 ## Validation
 
@@ -53,7 +60,7 @@ Run what applies to the files you changed, from the checkout or worktree root:
 | any `.nix`                    | `nix fmt -- --check <files>` (nixpkgs-fmt; drop `--check` to fix)       |
 | `stow.sh`                     | `bash -n stow.sh`                                                        |
 | `stow/zsh/*`                  | `zsh -n <file>` (zsh syntax, so `bash -n` fails on it)                  |
-| `stow/factory/`               | `bun test` in `stow/factory/.local/share/factory`                       |
+| `stow/factory/`               | `mise run check` in `stow/factory/.local/share/factory` (tidy, fmt, vet, lint, `go test -race`) |
 | `task-pipeline/`              | `bun test` in that folder                                                |
 | skills, agents, markdown      | No tooling. Reread the file and check its links, paths and names         |
 
@@ -67,14 +74,20 @@ Known failures on `main`, not caused by your change:
   it is replaced on that machine. Use the per-host evals above.
 - `bun test` in `task-pipeline/` has 8 failing tests (119 pass). Don't add to
   that count.
-- None for `stow/factory`: all its tests pass.
+- None for `stow/factory`: `mise run check` passes.
 
-There is no dev server. The one web UI is the factory dashboard,
-`stow/factory/.local/share/factory/dashboard.html`, served on 127.0.0.1 by
-`factory dashboard`. For UI checks during development run
-`bun src/__tests__/fixtures/seed-demo.ts <dir>` and then
-`bun src/__tests__/fixtures/serve-demo.ts` (fake deps) from the package folder.
-Only open it in a browser if your change touches it.
+There is no dev server. The one web UI is the factory dashboard
+(`stow/factory/.local/share/factory/internal/dashboard/`), served on
+`localhost` by `factory dashboard`. For UI checks during development run
+`mise run demo` in the package folder: it seeds fake jobs and serves them with
+fake deps. Only open it in a browser if your change touches it.
+
+## Blueprint
+
+Go work in `stow/factory/.local/share/factory/` follows the conventions in that
+folder's `README.md` (dependencies, dependency injection, external commands,
+typed errors, failure reasons, persistence, concurrency, processes, tests).
+Read it before you change the module.
 
 ## Conventions
 

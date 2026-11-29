@@ -1,7 +1,7 @@
 ---
 name: summarizer
 description: Writes the pull request - a title in the repo's convention, then a body from the job's docs, trip files and proof - for the human who reviews it.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: medium
 include: [_common]
 ---

@@ -1,7 +1,7 @@
 ---
 name: validator-user
 description: Plays the user at Target from the requirements' intent - runs the test plan's user cases, then explores beyond them (empty states, errors, keyboard, slow network) - and saves screenshots as proof.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 browser: true
 tier: high
 include: [_common]

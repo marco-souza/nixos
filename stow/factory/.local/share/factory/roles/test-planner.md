@@ -1,7 +1,7 @@
 ---
 name: test-planner
 description: Writes the test plan - cases per acceptance criterion with steps and expected results - and picks the validators to run from the enabled ones.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---
