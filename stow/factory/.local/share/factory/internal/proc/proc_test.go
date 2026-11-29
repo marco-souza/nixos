@@ -111,10 +111,40 @@ func TestWriteRunScript(t *testing.T) {
 	}
 	want := "#!/usr/bin/env bash\nset -o pipefail\n" +
 		`cd '/w'\''x' || { echo 97 > '/d'; exit 97; }` + "\n" +
+		"mkdir -p '" + f + ".tmp' && export TMPDIR='" + f + ".tmp' PLAYWRIGHT_MCP_OUTPUT_DIR='" + f + ".tmp'/playwright\n" +
 		`echo hi 2>&1 | tee -a '/l' | '/bin/factory' tail --format claude` + "\n" +
-		`echo "${PIPESTATUS[0]}" > '/d'` + "\n"
+		`status="${PIPESTATUS[0]}"` + "\n" +
+		"rm -rf '" + f + ".tmp'\n" +
+		`echo "$status" > '/d'` + "\n"
 	if s != want {
 		t.Errorf("script =\n%s\nwant\n%s", s, want)
+	}
+}
+
+func TestRunScriptScratch(t *testing.T) {
+	dir := t.TempDir()
+	script, out, done := dir+"/a.sh", dir+"/out", dir+"/done"
+	sp := InlineSpawner{Exec: RealRunner{}}
+	err := sp.Start(context.Background(), SpawnRequest{
+		Cwd: dir, ScriptFile: script, LogFile: dir + "/log", DoneFile: done,
+		Command: `printf '%s\n' "$TMPDIR" "$PLAYWRIGHT_MCP_OUTPUT_DIR" > ` + Shq(out) + `; touch "$TMPDIR/x"; exit 3`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, ok := ReadExitCode(done); !ok || code != 3 {
+		t.Errorf("exit code = %d, %v; want 3", code, ok)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := script + ".tmp\n" + script + ".tmp/playwright\n"
+	if string(b) != want {
+		t.Errorf("env = %q, want %q", b, want)
+	}
+	if _, err := os.Stat(script + ".tmp"); !os.IsNotExist(err) {
+		t.Errorf("scratch folder must be gone: %v", err)
 	}
 }
 

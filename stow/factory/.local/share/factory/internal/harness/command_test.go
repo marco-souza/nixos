@@ -83,7 +83,7 @@ func TestCommandClaudeBrowser(t *testing.T) {
 	if strings.Contains(arg(t, got, "--disallowedTools"), "mcp__") {
 		t.Error("the browser tools are not denied")
 	}
-	checkFile(t, file, dir, `"@playwright/mcp@0.0.86"`, `"--isolated"`, `"--headless"`, `"mcpServers"`, `"playwright"`)
+	checkFile(t, file, dir, `"@playwright/mcp@0.0.86"`, `"--isolated"`, `"--headless"`, `"--allow-unrestricted-file-access"`, `"mcpServers"`, `"playwright"`)
 }
 
 func TestCommandPi(t *testing.T) {
@@ -115,7 +115,7 @@ func TestCommandPiBrowser(t *testing.T) {
 	if strings.Contains(got, "--mcp-config") {
 		t.Error("pi takes no --mcp-config")
 	}
-	checkFile(t, file, dir, `"@playwright/mcp@0.0.86"`, `"--isolated"`, `"--headless"`, `registerMcpServer("playwright"`, `"exposure":"direct"`)
+	checkFile(t, file, dir, `"@playwright/mcp@0.0.86"`, `"--isolated"`, `"--headless"`, `"--allow-unrestricted-file-access"`, `registerMcpServer("playwright"`, `"exposure":"direct"`)
 }
 
 // checkFile asserts a generated file is private, outside the worktree and

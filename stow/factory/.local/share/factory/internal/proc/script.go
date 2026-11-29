@@ -38,7 +38,9 @@ type Spawner interface {
 func Shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // WriteRunScript writes req.ScriptFile and returns its content. self is the
-// factory binary the output pipes through.
+// factory binary the output pipes through. The run gets its own scratch
+// folder, req.ScriptFile + ".tmp", as TMPDIR; the script deletes it when the
+// command exits.
 func WriteRunScript(self string, req SpawnRequest) (string, error) {
 	tail := ""
 	if req.Tail != "" {
@@ -46,12 +48,18 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 	}
 	// A bad cwd must still leave an exit code, or the waiter runs to its timeout.
 	cdFail := "{ echo 97 > " + Shq(req.DoneFile) + "; exit 97; }"
+	tmp := Shq(req.ScriptFile + ".tmp")
+	// Each run gets its own scratch folder, deleted here: agents can't run
+	// `rm -rf` (the managed policy denies it). Playwright saves into it too.
 	lines := []string{
 		"#!/usr/bin/env bash",
 		"set -o pipefail",
 		"cd " + Shq(req.Cwd) + " || " + cdFail,
+		"mkdir -p " + tmp + " && export TMPDIR=" + tmp + " PLAYWRIGHT_MCP_OUTPUT_DIR=" + tmp + "/playwright",
 		req.Command + " 2>&1 | tee -a " + Shq(req.LogFile) + tail,
-		`echo "${PIPESTATUS[0]}" > ` + Shq(req.DoneFile),
+		`status="${PIPESTATUS[0]}"`,
+		"rm -rf " + tmp,
+		`echo "$status" > ` + Shq(req.DoneFile),
 	}
 	script := strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(req.ScriptFile, []byte(script), 0o600); err != nil {

@@ -16,10 +16,12 @@ type MCPServer struct {
 // Playwright is the one source of truth for the browser roles' MCP server.
 // --isolated: browser roles that run side by side in one worktree would
 // otherwise share, and fight over, one persistent browser profile.
+// --allow-unrestricted-file-access: lets browser roles save screenshots into
+// the job's proof folder, outside the worktree.
 var Playwright = MCPServer{
 	Name:    "playwright",
 	Command: "npx",
-	Args:    []string{"-y", "@playwright/mcp@0.0.86", "--isolated", "--headless"},
+	Args:    []string{"-y", "@playwright/mcp@0.0.86", "--isolated", "--headless", "--allow-unrestricted-file-access"},
 }
 
 // PlaywrightTools are the tools a browser role may call: builder-frontend's,
