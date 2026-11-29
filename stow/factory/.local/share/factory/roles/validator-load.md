@@ -1,7 +1,7 @@
 ---
 name: validator-load
 description: Runs the load test AGENTS.md describes, with its tool and target, and checks the thresholds it sets; fails without guessing when AGENTS.md sets none.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: medium
 include: [_common]
 ---

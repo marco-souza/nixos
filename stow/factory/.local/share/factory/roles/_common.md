@@ -85,7 +85,10 @@ review is `git diff origin/<base>...HEAD` (fetch first).
 - Never merge, deploy, or change a shared environment.
 - Never write a file other than your Output, unless your role says so
   (builders commit code and save proof). No notes, scratch files or copies in
-  the repo; use the system temp folder for scratch work.
+  the repo; put scratch work in `$TMPDIR`. Each run gets its own, and the
+  factory deletes it afterwards, so don't clean it up. `rm -rf` is blocked.
+- Change files with the edit tool, not with python, perl or sed scripts.
+- Stop any server or background process you started, with `kill <pid>`.
 
 ## Your Output file
 

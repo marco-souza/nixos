@@ -125,6 +125,9 @@ relays them to you, so you never leave that chat.
   live in `.factory/jobs/<id>/docs/`. They are never committed or pushed.
 - Proof files go to a `factory-proof/<id>` ref that carries only proof files.
 - The PR opens at the first build push, not before.
+- Each agent run gets its own scratch folder, `run/<role>-<n>.sh.tmp`, as its
+  `TMPDIR` (with `PLAYWRIGHT_MCP_OUTPUT_DIR` in it). The run script deletes it
+  when the agent exits, because agents can't run `rm -rf`.
 
 `factory new` asks the default harness's low-tier model to name the branch:
 the repo's convention if its instructions give one, otherwise
@@ -153,8 +156,9 @@ auto` gates what they may change.
 ### Browser roles
 
 Roles with `browser: true` get the Playwright MCP server on both harnesses
-(`harness.Playwright`, `npx -y @playwright/mcp@0.0.86 --isolated --headless`,
-so they need node on the PATH). At spawn time the harness writes the file it
+(`harness.Playwright`, `npx -y @playwright/mcp@0.0.86 --isolated --headless --allow-unrestricted-file-access`,
+so they need node on the PATH; the last flag lets browser roles save
+screenshots into the job's proof folder). At spawn time the harness writes the file it
 needs into `.factory/jobs/<id>/run/` (mode `0600`, outside the worktree):
 
 - claude: `playwright.mcp.json`, passed with `--mcp-config`.

@@ -1,7 +1,7 @@
 ---
 name: access-checker
 description: Before any long work starts, tries every connector, login, CLI and account the requirements doc lists under Access, and says what is missing.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: medium
 include: [_common]
 ---

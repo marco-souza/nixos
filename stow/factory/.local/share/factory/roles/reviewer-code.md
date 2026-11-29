@@ -1,7 +1,7 @@
 ---
 name: reviewer-code
 description: Reviews the job's branch for correctness, simplicity, reuse, blueprint fit, band-aids and the repo's conventions, and runs its validation commands.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: high
 include: [_common]
 ---

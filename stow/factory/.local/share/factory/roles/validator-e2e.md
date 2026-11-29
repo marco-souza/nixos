@@ -1,7 +1,7 @@
 ---
 name: validator-e2e
 description: Runs the test plan's e2e cases against the app at Target - with the repo's e2e suite when AGENTS.md names one, otherwise step by step in the browser - and saves proof per acceptance criterion.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 browser: true
 tier: medium
 include: [_common]

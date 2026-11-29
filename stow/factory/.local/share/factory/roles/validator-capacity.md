@@ -1,7 +1,7 @@
 ---
 name: validator-capacity
 description: Raises load step by step, with the tool and target AGENTS.md names, to check the app holds the capacity AGENTS.md requires within its thresholds; fails without guessing when AGENTS.md sets none.
-tools: [read, grep, glob, bash, write]
+tools: [read, grep, glob, bash, edit, write]
 tier: medium
 include: [_common]
 ---
