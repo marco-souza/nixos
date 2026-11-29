@@ -10,14 +10,16 @@ Validators: e2e, user
 - `e2e` runs every criterion a command checks (the Go suites, the toolchain,
   the docs greps), the one real job with real `claude` (criterion 24), and
   the dashboard checks that need the browser tool's numbers: the network
-  list, computed styles, bounding boxes, stubbed `Notification` and
-  `confirm`, a forced `navigator.platform`. Start C1 first. After its grill
-  answers, its job runs in the background (it took 10 minutes at trip 1),
-  so run the other cases while it does.
-- `user` plays Marco, the factory's only user, on the demo dashboard. The
-  look, the "Needs you" flow, the drawer, the actions, focus and the
-  keyboard all changed in this rebuild. A user sees them, and the build
-  judge's last three findings were all things a user hits.
+  list, `outerHTML`, the tab list, computed styles, bounding boxes, stubbed
+  `Notification`, `confirm` and `alert`, and a forced `navigator.platform`.
+  Start C1 first. After its grill answers, its job runs in the background
+  (it took 10 minutes at trip 4), so run the other cases while it does.
+- `user` plays Marco, the factory's only user, on the demo dashboard. This
+  cycle makes an email address in a rendered doc a `mailto:` link, which
+  Marco asked for. No validator has run since trip 4. Since then the drawer
+  keeps each tab's pick and the last tab used, every link opens in a new
+  tab, raw HTML shows as text, and an action that can't reach the server
+  shows a toast. A user sees all of that.
 - `load` and `capacity` are not enabled. The dashboard is a local tool with
   one user, so neither applies.
 
@@ -29,14 +31,13 @@ worktree. Commands run there unless a step says "worktree root". Use
 their evidence from one run of C9's suite, narrowed to the named tests.
 
 The demo is used by the dashboard cases (C17 to C20, C22 to C25, C27 to
-C29). Each validator serves its own demo, built from HEAD, on Target's
-port. In the module folder, run
-`D="$(mktemp -d)/demo" && go run ./internal/testkit/demo -dir "$D" -port <Target's port>`
-in the background, and wait for it to print the URL. Don't use
-`mise run demo`: its port, 8000, is Marco's own dashboard. Never test a
-server you didn't start. A stale demo from an earlier trip
-(`127.0.0.1:5114`) is still running and lacks the fixes. If Target's port is
-taken, the dashboard cases are blocked. To check the page is current: right
+C29, C40 to C45). Each validator serves its own demo, built from HEAD. In
+the module folder, run
+`D="$(mktemp -d)/demo" && go run ./internal/testkit/demo -dir "$D" -port 0`
+in the background. It prints `http://localhost:<port>`: that is the app
+for these cases. Don't use `mise run demo`: its port, 8000, is Marco's own
+dashboard. Never test a server you didn't start, since a demo left over
+from an earlier trip lacks the fixes. To check the page is current: right
 after load, `document.title` is `(5) Software Factory – demo`. Job ids are
 `<yymmdd>-<slug>`, and the cases name jobs by slug:
 
@@ -57,7 +58,11 @@ A job's files are in `$D/.factory/jobs/<id>/`. Write a file to a temp name
 first, then `mv` it into place. To "touch" a job, set its `updatedAt` with
 `jq --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '.updatedAt = $t' job.json > job.json.tmp && mv job.json.tmp job.json`.
 Actions change the seed. A case that says "fresh seed" restarts the demo
-with a new `-dir`. Stop the demo when you're done.
+with a new `-dir`. The drawer opens on the last tab used, so a case that
+expects Timeline first reloads the page. While the drawer is open, the first
+click on a dimmed card only closes the drawer (the reference's scrim);
+click again to open that job. C43 stops the demo, so run it last, or on its
+own demo. Stop the demo when you're done.
 
 ### C1: A real job runs end to end with the Go binary and real claude
 - Criterion: 24
@@ -69,9 +74,9 @@ with a new `-dir`. Stop the demo when you're done.
 - Steps:
   1. In the module folder:
      `S=$(mktemp -d) && FACTORY_BIN_DIR="$S/bin" mise run install && go build -o "$S/bin/gh" ./internal/testkit/fakegh`.
-  2. `export PATH="$S/bin:$PATH" FAKE_GH_DIR="$S/gh"`. Then
-     `command -v gh factory` must print `$S/bin/gh` and `$S/bin/factory`.
-     Stop the case if either is something else.
+  2. `mkdir -p "$S/gh" && export PATH="$S/bin:$PATH" FAKE_GH_DIR="$S/gh"`.
+     Then `command -v gh factory` must print `$S/bin/gh` and
+     `$S/bin/factory`. Stop the case if either is something else.
   3. `git init -q --bare -b main "$S/origin.git" && git init -q -b main "$S/repo"`.
      In `$S/repo`, write two files:
      - `AGENTS.md`, saying shell scripts are validated with `bash -n <file>`
@@ -197,7 +202,8 @@ with a new `-dir`. Stop the demo when you're done.
   1. `go test -race -count=1 -v -run 'TestTempRepo|TestGitEnvCleared' ./internal/testkit/`.
   2. At the worktree root, run `git status --short && git log --oneline -1`.
 - Expected: step 1 prints `ok`, with both tests passing. Step 2 shows the
-  same clean tree and HEAD as before step 1.
+  same tree and HEAD as before step 1 (the untracked `.playwright-mcp/`
+  folder is the browser tool's).
 
 ### C9: The end-to-end suite ports every reference case
 - Criterion: 8
@@ -290,21 +296,38 @@ with a new `-dir`. Stop the demo when you're done.
   A binary in a temp folder, `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install`.
 - Steps:
   1. `go test -race -count=1 -v ./internal/dashboard/`.
-  2. Start `"$d/factory" dashboard --repo "$r" --port 0` in the background,
+  2. Read `TestMarkdownIsSafe` in `internal/dashboard/server_test.go`.
+     Give the line of the fixture and of each assertion named below.
+  3. Start `"$d/factory" dashboard --repo "$r" --port 0` in the background,
      and note the URL it prints.
-  3. `curl -sI http://localhost:<port>/`.
-  4. `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: evil.example' http://localhost:<port>/`.
-  5. Stop the server.
+  4. `curl -sI http://localhost:<port>/`.
+  5. `curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: evil.example' http://localhost:<port>/`.
+  6. Stop the server.
 - Expected:
   - Step 1: `ok`. All 14 tests pass, among them `TestHostGuard`,
     `TestPostGuards`, `TestDocPathsStayInTheJobFolder`,
     `TestMarkdownIsSafe`, `TestActionsRefuseWhileADriverRuns`,
     `TestEveryResponseCarriesTheSecurityHeaders` and
     `TestPageConfiguresHTMXForTheCSP`.
-  - Step 2 prints `http://localhost:<port>`.
-  - Step 3 shows `Content-Security-Policy: default-src 'self'; img-src 'self' data:`
+  - Step 2: `TestMarkdownIsSafe` asserts each rule of criterion 14:
+    - raw HTML comes out escaped (`&lt;script&gt;…`, `&lt;img src=x onerror=alert(1)&gt;`,
+      `&lt;b onclick=…&gt;`), with no `<script`, `<img src=x`,
+      `<b onclick` or `raw HTML omitted`;
+    - `bad`, `far`, `javascript:alert(2)`, `enc`, `dec`, `named`, `refd`
+      and `nomail` are in no `<a>`, and there is no `href=""`,
+      `href="javascript` or `href="//`;
+    - the three `mailto:` anchors for `a@b.co`, `<c@d.co>` and
+      `[mail](mailto:e@f.co)`, exactly as criterion 14 writes them;
+    - kept links (`https://example.com`, the bare GitHub URL,
+      `<https://example.com/x>`, the relative `rel` link) carry
+      `target="_blank" rel="noopener noreferrer"`, and the relative image
+      points at the job's file endpoint.
+
+    Name any rule with no assertion.
+  - Step 3 prints `http://localhost:<port>`.
+  - Step 4 shows `Content-Security-Policy: default-src 'self'; img-src 'self' data:`
     and `Cache-Control: no-store`.
-  - Step 4 prints `403`.
+  - Step 5 prints `403`.
 
 ### C16: Chip and title tests pass, and no hand-made chip style is left
 - Criterion: 15
@@ -404,7 +427,8 @@ with a new `-dir`. Stop the demo when you're done.
       Open logs, Discard, and no Open PR.
   - "details" shows the reason's tail in a block below the headline.
   - The columns are Discovery, Building, Validation, Deploy and Done. Each
-    card shows the id, the feature, the step with `(k/n)` and an age.
+    card shows the id, the feature, the step (with `(k/n)` where the step
+    has a count, as in review and validation) and an age.
   - `graphql-cart` shows only while "Show discarded" is on.
 
 ### C20: "Read why" and "Open logs" open the drawer, and it keeps working after
@@ -429,7 +453,7 @@ with a new `-dir`. Stop the demo when you're done.
   - Step 3 opens it on Trips, with `trip-1/build-judge.md` picked.
   - Step 4 opens it on Logs, with a log picked and its lines shown.
   - Every tab click shows that tab, and every card click shows that job in
-    the drawer.
+    the drawer, on the last tab used.
   - The console has no `htmx:targetError` and no other error.
 
 ### C21: Poll and control-id tests pass
@@ -501,7 +525,8 @@ with a new `-dir`. Stop the demo when you're done.
 - Data: the demo. Uses the `rate-limit`, `dark-mode` and `onboarding-checklist`
   jobs.
 - Steps:
-  1. Press `j` until the `rate-limit` card is selected, then press Enter.
+  1. Reload the page. Press `j` until the `rate-limit` card is selected,
+     then press Enter.
   2. Read Timeline.
   3. Click Docs, then a present doc.
   4. Click Trips, then a file.
@@ -514,9 +539,10 @@ with a new `-dir`. Stop the demo when you're done.
      `dark-mode`'s `job.json` (see the demo notes) and wait 4 s, so the
      board poll replaces the board. Press Esc. Take a screenshot of the
      focused element.
-  10. Open `dark-mode`'s drawer, then Docs, then `tech-discovery`.
+  10. Open `dark-mode`'s drawer, then Docs, then `tech-discovery`. Read the
+      Findings and Risks, and click "Old prototype". Take a screenshot.
 - Expected:
-  - Step 1 opens the `rate-limit` drawer.
+  - Step 1 opens the `rate-limit` drawer on Timeline.
   - Timeline lists activity lines with times.
   - Docs lists the five docs as present or "not yet", and a click renders
     the doc as Markdown.
@@ -526,8 +552,11 @@ with a new `-dir`. Stop the demo when you're done.
     switch, by key or click, focus is on the active tab.
   - Step 8: focus returns to the `rate-limit` card. Step 9: it returns to
     the `onboarding-checklist` ticket, even though the board was replaced.
-  - Step 10: `<img … onerror…>` and the `<script>` block show as text, and
-    the `javascript:` link isn't a working link.
+  - Step 10: the second Findings bullet reads
+    `A review once shipped this in a comment: <img src=x onerror=alert(1)> (it must show as text).`,
+    tag included. The `<script>` block shows as code. "Old prototype" looks
+    like plain text, and the click neither reloads the page nor closes the
+    drawer. No alert opens.
 
 ### C25: A poll that changes the drawer keeps focus and scroll, and actions update its header at once
 - Criterion: 16
@@ -592,7 +621,8 @@ with a new `-dir`. Stop the demo when you're done.
     - `Discard <onboarding-checklist id>? This deletes feature/<onboarding-checklist id> and its worktree. The job folder stays.`
   - Step 4: a toast shows
     `driver already running for <rate-limit id> (pid <pid>). If it isn't (e.g. after a reboot), delete <path>`,
-    and the ticket stays in "Needs you".
+    and the ticket stays in "Needs you". The console's 409 for that
+    request is expected.
 
 ### C28: No false toast or notification, and help names the platform's key
 - Criterion: 17
@@ -638,7 +668,10 @@ with a new `-dir`. Stop the demo when you're done.
     to `(4)`.
   - Step 5: the note survives the polls, and ⌘+Enter sends it. A toast reads
     `<signup-schema id>: needs-human → …`.
-  - Step 6: `search-filters` is approved, with its stage-change toast.
+  - Step 6: `search-filters` is approved. It moves into review, which
+    waits on Marco, so its toast is `<search-filters id> needs you` (the
+    reference's rule for a move into a waiting state), and it stays in
+    "Needs you" as a review ticket.
   - Step 7: a confirm asks before anything happens. Cancel leaves
     `csv-export` in place.
   - No toast appears that isn't a stage change, a refusal, or a job newly
@@ -709,7 +742,7 @@ with a new `-dir`. Stop the demo when you're done.
   - Step 5 runs `factory test`, and it passes.
   - Step 6 skips every job.
   - Step 7 lists the same hooks as step 1, and `git status --short` prints
-    nothing.
+    nothing but the browser tool's untracked `.playwright-mcp/`.
 
 ### C34: Tidy, format, vet, lint and tests are clean
 - Criterion: 22
@@ -737,12 +770,13 @@ with a new `-dir`. Stop the demo when you're done.
      - `grep -n -E 'mise run (check|demo|install)|Blueprint|no-auto-install|localhost|tidy|lefthook' AGENTS.md`
      - `grep -n -E 'mise run install|--harness pi' stow/claude/.claude/skills/factory/SKILL.md stow/pi/.pi/agent/skills/factory/SKILL.md`
   2. In the module folder:
-     `grep -n -E 'deps\.Deps|app\.Deps|tidy' README.md`.
+     `grep -n -E 'deps\.Deps|app\.Deps|tidy|mailto|escaped' README.md`.
   3. Read the package `README.md`'s section headings.
 - Expected:
   - The diff lists only `_common.md`, and its `Docs` line says the docs are
     in the job folder.
-  - `bun` appears only on `task-pipeline` lines.
+  - `bun` appears only on `task-pipeline` lines (and the `mise` stow row,
+    unchanged from `main`, which serves `task-pipeline`).
   - `AGENTS.md` names:
     - `mise run check`, `mise run demo`, `localhost`, `lefthook.yml` and
       `--no-auto-install`;
@@ -752,7 +786,10 @@ with a new `-dir`. Stop the demo when you're done.
     - tidy in the `stow/factory/` validation row.
   - Both skills say `mise run install` and `--harness pi`.
   - The README names `deps.Deps` in `internal/deps`, has no `app.Deps`,
-    and names `go mod tidy -diff` on its checks line.
+    and names `go mod tidy -diff` on its checks line. Its "Dashboard"
+    convention says raw HTML shows as escaped text, a link whose
+    destination isn't http(s), `mailto:`, relative or `#` shows as its
+    label, and an email address is a `mailto:` link.
   - The README covers each of these:
     - the commands with `--harness`;
     - the config keys and the merge rule;
@@ -812,6 +849,169 @@ with a new `-dir`. Stop the demo when you're done.
   - Steps 1, 2 and 4 each print only `exit 1`.
   - Step 3 prints three declarations.
 
+### C40: A doc's raw HTML is text, an unsafe link is plain, and links open in a new tab
+- Criterion: 29
+- Validator: e2e
+- Data: the demo. An init script replaces `window.alert` with a counter.
+  Read the console from step 1.
+- Steps:
+  1. Open `/`. Open `dark-mode`'s drawer, then Docs, then `tech-discovery`.
+     Take a screenshot.
+  2. Read the second Findings bullet's text, and the `<pre>` block's text.
+  3. Read the first Risks bullet's `outerHTML`.
+  4. Click "Old prototype". Read the page URL, whether the drawer is open,
+     and the alert counter.
+  5. Click "the issue". Read the browser tool's tab list. Switch back to
+     the dashboard's tab, and take a screenshot.
+  6. Press Esc. Open `search-filters`' drawer, then Trips, then
+     `validation-e2e.env1.md`. Read the `<a>` `outerHTML` of
+     `https://qa-47.shop.acme.dev`.
+  7. Click that link. Read the tab list. Switch back to the dashboard's
+     tab, and take a screenshot.
+  8. Read the console.
+- Expected:
+  - Step 2: the bullet reads
+    `A review once shipped this in a comment: <img src=x onerror=alert(1)> (it must show as text).`,
+    tag included. The block holds the `<script>…</script>` line as code.
+  - Step 3: "Old prototype" is text in the `<li>`, with no `<a>` around it.
+    "the issue" is
+    `<a href="https://github.com/acme/shop/issues/311" target="_blank" rel="noopener noreferrer">`.
+  - Step 4: the URL is unchanged, the drawer is still open on the doc, and
+    the counter is 0.
+  - Step 5: the tab list has one more tab. The new tab may fail to load
+    (the hosts are fake); that it opened is what counts. The dashboard's
+    tab still has its drawer open on the doc.
+  - Step 6: `<a href="https://qa-47.shop.acme.dev" target="_blank" rel="noopener noreferrer">https://qa-47.shop.acme.dev</a>`.
+  - Step 7: as step 5, with the drawer open on that file.
+  - Step 8: no CSP error ("Refused to …" or "Content Security Policy").
+
+### C41: The drawer keeps each tab's pick and opens on the last tab used
+- Criterion: 30
+- Validator: e2e
+- Data: the demo, fresh seed. Uses `rate-limit`, `order-history`,
+  `signup-schema` and `csv-export`.
+- Steps:
+  1. Open `/`, then `rate-limit`'s drawer. Click Docs, then `design`. Take
+     a screenshot.
+  2. Click Timeline, then Docs. Take a screenshot. From the network list,
+     save the URL of the request that brought Docs back.
+  3. Click Trips, and pick a file other than the one picked by default.
+     Focus the Trips tab, press →, then ←. Take a screenshot.
+  4. Press Esc. Click the `order-history` card. Take a screenshot.
+  5. Press Esc. Open `rate-limit` again, and read the pick on Docs and on
+     Trips.
+  6. Press Esc. Click "Read why" on the `signup-schema` ticket, and note
+     the tab and pick. Press Esc. Click "Open logs" on the `csv-export`
+     ticket, and note the tab.
+  7. In the module folder:
+     `grep -n 'tab=timeline' internal/dashboard/templates/job.html internal/dashboard/static/app.js; echo "exit $?"`.
+- Expected:
+  - Step 2: `design` is still picked and shown. The request URL holds
+    `tab=docs` and `pick=` naming `design`.
+  - Step 3: the same file is picked and shown after the round trip.
+  - Step 4: `order-history` opens on Trips, with its own default pick, not
+    the file picked on `rate-limit`.
+  - Step 5: each tab shows its default pick, not `design` or the file from
+    step 3.
+  - Step 6: "Read why" opens Trips at `trip-1/build-judge.md`, and "Open
+    logs" opens Logs, whatever tab was used before.
+  - Step 7 prints only `exit 1`.
+
+### C42: Marco glances at another tab and finds his doc where he left it
+- Criterion: 30
+- Validator: user
+- Data: the demo, at 1440×900. Uses `rate-limit` and `order-history`.
+- Steps:
+  1. Open `rate-limit`'s drawer. Read `design` on Docs, and scroll partway
+     down it.
+  2. Click Timeline to check what happened last, then go back to Docs.
+  3. On Trips, read `trip-1/review-security.md`. Use ← and → to visit Logs
+     and come back to Trips.
+  4. Close the drawer, and open the `order-history` card.
+  5. Close it, and open `rate-limit` again.
+- Expected:
+  - Step 2: Docs shows `design` again, picked.
+  - Step 3: Trips shows `trip-1/review-security.md` again.
+  - Step 4: the drawer opens on Trips, the last tab used, at
+    `order-history`'s own default file.
+  - Step 5: each tab is back at its default pick.
+
+### C43: An action that can't reach the dashboard says so
+- Criterion: 31
+- Validator: e2e
+- Data: the demo, with `search-filters` and `rate-limit` still waiting
+  (fresh seed if unsure). This case stops the demo: run it last, or restart
+  the demo after it.
+- Steps:
+  1. Open `/`, and wait until no toast shows.
+  2. Stop the demo process you started (the page stays open).
+  3. Click Approve on the `search-filters` ticket. Read the toast's title
+     and text, and whether the button is enabled. Take a screenshot that
+     shows the toast and the header's dot.
+  4. Type `check the 502` into the `rate-limit` ticket's Feedback box, and
+     send it with ⌘+Enter. Read the toast, and the box's value. Take a
+     screenshot.
+- Expected:
+  - Step 3: an error toast titled `Not done` reads
+    `approve <search-filters id>: can't reach the dashboard`. The button is
+    enabled again. The dot is red, "Reconnecting…".
+  - Step 4: the toast reads
+    `feedback <rate-limit id>: can't reach the dashboard`, and the box
+    still holds `check the 502`.
+  - The console's `ERR_CONNECTION_REFUSED` lines are expected.
+
+### C44: An email address in a doc is a mailto link over its text
+- Criterion: 32
+- Validator: e2e
+- Data: the demo. Use the headless browser tool, so a `mailto:` click never
+  reaches a mail app. Read the console from step 1.
+- Steps:
+  1. Open `/`, then `dark-mode`'s drawer, then Docs, then
+     `tech-discovery`. Take a screenshot of the Risks section.
+  2. Read the second Risks bullet's text and `outerHTML`.
+  3. Read the first Risks bullet's `outerHTML`.
+  4. Read the computed `color` and `text-decoration-line` of the
+     `design@acme.dev` link and of "the issue".
+  5. Click `design@acme.dev`. Read the tab list, then the dashboard's tab
+     URL, whether its drawer is open on the doc, and whether a toast shows.
+     Take a screenshot of the dashboard's tab.
+  6. Read the console.
+- Expected:
+  - Step 2: the text is
+    `Token names need sign-off from design@acme.dev or brand@acme.dev.`
+    The HTML holds
+    `<a href="mailto:design@acme.dev" target="_blank" rel="noopener noreferrer">design@acme.dev</a>`
+    and
+    `<a href="mailto:brand@acme.dev" target="_blank" rel="noopener noreferrer">brand@acme.dev</a>`.
+  - Step 3: "Old prototype" is still text, with no `<a>`.
+  - Step 4: both links have the same color and underline as "the issue".
+  - Step 5: the dashboard's tab has the same URL, its drawer is open on
+    tech discovery, and no toast shows. A new tab may open empty, or none
+    at all; either passes.
+  - Step 6: no CSP error.
+
+### C45: Marco reads a doc and the email addresses are links he can use
+- Criterion: 32
+- Validator: user
+- Data: the demo, at 1440×900, then 390×844.
+- Steps:
+  1. Open `dark-mode`'s drawer, then Docs, then `tech-discovery`. Read the
+     Risks section.
+  2. Hover `design@acme.dev`, then `brand@acme.dev`.
+  3. Tab through the doc's links until one address has focus.
+  4. Click `design@acme.dev`, then come back to the dashboard.
+  5. Resize to 390×844, and read the same bullet.
+  6. Take a screenshot at each width.
+- Expected:
+  - Both addresses read as links, styled like "the issue", with their text
+    unchanged. "Old prototype" still reads as plain text.
+  - Hover shows the pointer and the link's hover style. Focus shows a
+    visible ring.
+  - After the click the dashboard is where Marco left it: drawer open on
+    the doc, no toast, no reload.
+  - At 390 px the bullet wraps inside the drawer, with no sideways scroll
+    of the page.
+
 ## Not covered
 - A browser role on `--harness pi` driving a live browser (requirement 6).
   This job has no pi access (requirements, Access), so it is checked only by
@@ -821,3 +1021,6 @@ with a new `-dir`. Stop the demo when you're done.
   cross-compiles for `linux/amd64` and checks the binary is static.
 - `notify-send` on Linux. C7 checks it only with a fake runner, since the
   validators run on macOS.
+- What a `mailto:` click does outside the browser (opening Marco's mail
+  app). The validators use a headless browser with no mail handler, so C44
+  and C45 check only that the link is right and the dashboard stays put.
