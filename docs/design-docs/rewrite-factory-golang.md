@@ -444,7 +444,9 @@ daisyUI 5. A small `app.js` (about 150 lines) does what htmx can't:
 - ⌘/Ctrl+Enter to send
 
 The bar is feature parity with `dashboard.html`: nothing added, nothing
-dropped.
+dropped. One addition: an email address in a rendered doc is a `mailto:`
+link (see Markdown below).
+Changed by feedback-1.md
 
 - **Server**: `dashboard.Serve(ctx, repo, port, deps)` listens on
   `localhost:<port>` (default 8000; 0 picks a free port) and prints
@@ -472,7 +474,10 @@ dropped.
 - **Markdown**: goldmark with the GFM extension. It drops raw HTML and
   dangerous URLs by default; `html.WithUnsafe` is never set. An AST
   transformer points relative links and images at the job's file endpoint,
-  as `fileUrl` does today.
+  as `fileUrl` does today. An email address, bare or in `<…>`, renders as a
+  `mailto:` link over its text: `safeHref` allows `mailto:` next to http(s),
+  relative and `#`, so a `[text](mailto:…)` link stays a link too.
+  Changed by feedback-1.md
 - **Files**: `/jobs/{id}/file` and `/jobs/{id}/doc` open paths through
   `os.OpenRoot(jobDir)`, which refuses `..` and symlinks that leave the
   folder: 403 outside, 404 when missing. Docs now live in the job folder,

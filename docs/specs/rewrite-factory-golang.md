@@ -133,6 +133,19 @@ findings and no product question, so the requirements and design stand:
 T20 fixes the code as it is now and takes the stale and missing proof.
 Criteria 14, 29 and 30 change; no number moves.
 
+Revision, cycle 2: T20 is built (`21d1ed5`) with its proof. The trip-6
+build judge (`trip-6/build-judge.md` in the job folder) found nothing to fix
+and escalated two questions on T19's `[behaviour]` assumptions. The human's
+feedback (`feedback-1.md`) reads "mailto link on top of the text". That
+answers question 1 with its option "Link them as `mailto:`: allow `mailto:`
+in `safeHref` and add a test case": an email address in a rendered doc is a
+`mailto:` link over its text, where T19 made it plain text
+(`internal/dashboard/markdown.go:58`). This adds to the reference's
+features, so requirement 7, the requirements' Decisions and design §9 now
+say so. The feedback leaves question 2 alone, so its assumption stays. T21
+builds the change and takes its proof. Criterion 14 changes, and criterion
+32 is new; no number moves.
+
 ## Requirements
 
 1. The branch contains `origin/main` at `f7fb2cf` (T1 merges it; the later
@@ -157,8 +170,10 @@ Criteria 14, 29 and 30 change; no number moves.
 6. Browser roles get the isolated, headless Playwright MCP server on both
    harnesses.
 7. The dashboard is rebuilt with Go templates, htmx, Tailwind and daisyUI.
-   It has the same features as today's `dashboard.html` and a new look. It
-   is served on `localhost` with no auth, behind the Host, Origin and
+   It has the same features as today's `dashboard.html` and a new look,
+   plus one addition the human asked for (`feedback-1.md`): an email
+   address in a rendered doc is a `mailto:` link over its text. It is
+   served on `localhost` with no auth, behind the Host, Origin and
    `X-Factory` guards and a strict CSP.
 8. Job docs stay in `.factory/jobs/<id>/docs/`. They are never committed to
    the branch or pushed, the `factory-proof/<id>` ref included. The PR
@@ -322,13 +337,21 @@ Criteria 14, 29 and 30 change; no number moves.
       `<img src=x` tag and no `raw HTML omitted` comment
       (`TestMarkdownIsSafe`);
     - in the same test, a link or autolink whose destination isn't http(s)
-      with a host, relative or `#` (`javascript:`, `//host`) renders as its
-      label text, with no `<a>` around it and no `href=""`. The destination
-      is judged as goldmark writes it, after its backslash escapes and
-      entity references resolve: `[enc](/&#x2F;evil.example/x)`,
+      with a host, `mailto:` with an address, relative or `#`
+      (`javascript:`, `//host`, a bare `mailto:`) renders as its label
+      text, with no `<a>` around it and no `href=""`. The destination is
+      judged as goldmark writes it, after its backslash escapes and entity
+      references resolve: `[enc](/&#x2F;evil.example/x)`,
       `[dec](/&#47;evil.example/x)`, `[named](/&sol;evil.example/x)` and a
       reference link to the definition `[r]: /&#x2F;evil.example/x` render
-      as their labels too;
+      as their labels too, and so does `[nomail](mailto:)`;
+    - in the same test, an email address is a `mailto:` link over its
+      text: the bare `a@b.co`, the autolink `<c@d.co>` and
+      `[mail](mailto:e@f.co)` render as
+      `<a href="mailto:a@b.co" target="_blank" rel="noopener noreferrer">a@b.co</a>`,
+      `<a href="mailto:c@d.co" target="_blank" rel="noopener noreferrer">c@d.co</a>`
+      and
+      `<a href="mailto:e@f.co" target="_blank" rel="noopener noreferrer">mail</a>`;
     - in the same test, every link that stays opens in a new tab with
       `target="_blank" rel="noopener noreferrer"`: a `[text](https://…)`
       link, a bare `https://` URL that GFM links, an `<https://…>` autolink
@@ -636,6 +659,23 @@ Criteria 14, 29 and 30 change; no number moves.
     Proof: screenshot of the board with the Approve toast and the red
     "Reconnecting…" dot; screenshot of the Feedback toast with the note
     still in its box
+32. An email address in a rendered doc is a `mailto:` link over its text.
+    Check: in the demo (`mise run demo`), open `dark-mode`'s drawer, then
+    Docs, then tech discovery:
+    - the second Risks bullet reads
+      `Token names need sign-off from design@acme.dev or brand@acme.dev.`,
+      and both addresses are links, styled like "the issue";
+    - each address's `<a>` reads
+      `href="mailto:<address>" target="_blank" rel="noopener noreferrer"`
+      and holds the address as its text;
+    - "Old prototype" in the first Risks bullet is still plain text;
+    - a click on `design@acme.dev` leaves the dashboard's tab where it was,
+      with its drawer open on the doc and no toast;
+    - the console shows no CSP error.
+    Proof: screenshot of that doc in the drawer with both addresses as
+    links; the second Risks bullet's `outerHTML` as the browser tool
+    reports it; screenshot of the dashboard's tab after the click, drawer
+    still open
 
 ## Out of scope
 
@@ -701,6 +741,20 @@ Criteria 14, 29 and 30 change; no number moves.
   criterion 29 needs, and the tests cover the encoded `//host` forms.
 - Changing `app.js`, the templates or the server in trip 6: both link
   findings are in `markdown.go`.
+- The notes the trip-6 build judge dismissed (its `## Dismissed`): the
+  repeated `SetAttributeString` pair, the off-host image `src` the CSP
+  blocks, `#frag` opening in a new tab, the stale Target on `:5114`, a
+  relative `.md` link opening the raw file, and the untracked
+  `.playwright-mcp/` folder.
+- Link schemes other than http(s) and `mailto:` (`tel:`, `ftp://`): the
+  human picked `mailto:` only.
+- Changing `app.js`, the templates or the server for email links: the
+  change is in `markdown.go`, and links already open in a new tab.
+- The trip-6 build judge's question 2, a toast on a GET that gets no
+  answer: `feedback-1.md` doesn't take it up, so only the four POST actions
+  toast, and T19's `[behaviour]` assumption stands.
+- Keeping the angle brackets of `<a@b.co>` around its link: CommonMark
+  drops them, and the trip-5 judge dismissed it.
 
 ## Assumptions
 
@@ -811,9 +865,6 @@ Criteria 14, 29 and 30 change; no number moves.
   hand-written sanitiser is what the design rejected.
 - [impl] An HTML block renders as one `<p>` of its escaped source: the
   reference rendered such lines as a paragraph of text.
-- [behaviour] An email address that GFM turns into a `mailto:` link renders
-  as plain text: `safeHref` allows only http(s), relative and `#`, and the
-  reference never linked emails.
 - [impl] The drawer's job, picks and last tab live in `app.js`, as the
   reference's `drawer.id`, `drawer.pick` and `drawer.tab` did
   (`dashboard.html:1285,1294-1320`). The server already honours `pick`.
@@ -846,6 +897,28 @@ Criteria 14, 29 and 30 change; no number moves.
   and one rule needs no exception.
 - [impl] One task (T20) fixes both link findings and takes the stale and
   missing proof: a small change to one file and its test, plus about ten
+  proof files.
+- [impl] `safeHref` takes `mailto:`, in any case, followed by at least one
+  character and no space, next to http(s), relative and `#`. That is the
+  option the human picked (trip-6 question 1, `feedback-1.md`), and every
+  other scheme stays refused. `[text](mailto:…)` and `<mailto:…>` link
+  through the same rule, as the requirements' Decisions record.
+- [impl] An email autolink is judged as goldmark writes its href:
+  `mailto:` plus the address (`renderAutoLink`, goldmark v1.8.7
+  `renderer/html/html.go:513-517`). This keeps T20's rule, a check on the
+  text that is written.
+- [impl] A `mailto:` link gets `target="_blank" rel="noopener noreferrer"`
+  like every kept link: one rule, and a browser that hands `mailto:` to a
+  web mail site opens it in a new tab instead of leaving the board.
+- [impl] The demo's email sits in `dark-mode`'s tech discovery, as a
+  second Risks bullet with a bare address and an `<…>` one: the validators
+  already open that doc for criterion 29, and the bullet leaves 29's
+  checks true. T21 retakes 29's doc screenshot, which then shows the new
+  bullet.
+- [impl] Criterion 32 is new instead of a change to 29, so 29's other proof
+  stays valid.
+- [impl] One task (T21) makes the change and takes its proof: a few lines
+  in one file, its test, one seed line, one README line, and about eight
   proof files.
 
 ## Tasks
@@ -1896,6 +1969,68 @@ Criteria 14, 29 and 30 change; no number moves.
     tool: never commit it.
 - Done when: acceptance criteria 14, 22, 29, 30
 
+### T21: Link email addresses as `mailto:`
+- Specialist: frontend
+- Files: `internal/dashboard/markdown.go`,
+  `internal/dashboard/server_test.go`, `internal/testkit/demo/seed.go`,
+  `README.md` (module folder)
+- Pattern: Markdown: goldmark with the GFM extension and the `links` AST
+  transformer in `internal/dashboard/markdown.go`, with `html.WithUnsafe`
+  never set; safe links: `safeHref` in the same file, which judges a
+  destination as goldmark writes it (T20); goldmark's email autolink:
+  `renderAutoLink` writes `mailto:` before an `ast.AutoLinkEmail`'s URL
+  (goldmark v1.8.7 `renderer/html/html.go:513-517`); tests:
+  `internal/dashboard/server_test.go`; demo data:
+  `internal/testkit/demo/seed.go`
+- Does:
+  - `feedback-1.md`, "mailto link on top of the text", the human's answer
+    to the trip-6 build judge's question 1 (`markdown.go:58`): an email
+    address is a `mailto:` link over its text.
+    - `safeHref`: with a scheme, also return true for `mailto:`, in any
+      case, followed by at least one character and with no space. The
+      control-character and `//host` checks stay first, and every other
+      scheme stays refused. Its comment names `mailto:`.
+    - In the `links` transformer's `*ast.AutoLink` case, drop
+      `|| n.AutoLinkType == ast.AutoLinkEmail`. Pass `safeHref` the href
+      goldmark writes: for an `ast.AutoLinkEmail` whose URL doesn't start
+      with `mailto:` (any case), `mailto:` plus the URL, as
+      `renderAutoLink` does. A kept email autolink gets `target` and `rel`
+      through the existing two lines, like every kept link.
+    - `*ast.Link` needs no change: `[text](mailto:…)` goes through
+      `safeHref`, and `rewrite` already leaves a destination with a scheme
+      alone.
+  - `TestMarkdownIsSafe`: keep the fixture's lines and assertions, and add
+    the line
+    `write a@b.co or <c@d.co> or [mail](mailto:e@f.co), not [nomail](mailto:)`.
+    Assert the three `mailto:` anchors of criterion 14, exactly as written
+    there. Add `nomail` to the labels the body must hold and to the labels
+    no `<a>` may hold.
+  - Demo seed, `dark-mode`'s tech discovery (`seed.go:414`): add a second
+    Risks bullet after the "Old prototype" one:
+    `- Token names need sign-off from design@acme.dev or <brand@acme.dev>.`
+    Nothing else in the seed changes.
+  - Package `README.md`, the "Dashboard" convention (`README.md:231-235`):
+    a link whose destination isn't http(s), `mailto:`, relative or `#`
+    shows as its label, and an email address is a `mailto:` link.
+  - Check in a browser against a demo built from HEAD: `mise run demo` in
+    the module folder, or
+    `go run ./internal/testkit/demo -dir <folder> -port <free port>` when
+    8000 is taken. Never use the factory's Target or any other server that
+    was already running. Take the proof of criterion 32 there:
+    - a click on a `mailto:` link may open an empty tab, or nothing, in the
+      browser tool; what counts is that the dashboard's tab stays put;
+    - in the same pass, retake `ac29-escaped-html-drawer.png`, since the
+      doc it shows gains a bullet. Leave the other `ac29-*` files alone;
+    - no screenshot may show a toast that its criterion doesn't expect.
+  - `go test -race -count=1 ./internal/dashboard/`, `mise run check` and
+    `go test -race -count=1 ./...` in the module folder must pass. Retake
+    `ac14-tests.txt`, `ac14-curl.txt`, `ac22-check.txt` and
+    `ac22-tests.txt` from the new HEAD, replacing the stale files.
+  - Commit only the files you changed, by name. The untracked
+    `.playwright-mcp/` folder at the worktree root comes from the browser
+    tool: never commit it.
+- Done when: acceptance criteria 14, 22, 32
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
@@ -1909,6 +2044,8 @@ drawer tab's pick and the last tab used, and toasts an action that can't
 reach the server. Trip 6 opens every link in a rendered doc in a new tab,
 bare URLs and relative file links included, and keeps an encoded `//host`
 link as plain text.
+Cycle 2 makes an email address in a rendered doc a `mailto:` link over its
+text.
 
 ## Changes
 - Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
@@ -1946,6 +2083,9 @@ link as plain text.
 - Trip-5 finding 3, criterion 30's proof lacks the "before" shot and a second job with trips: T20; criterion 30 names `order-history`
 - Trip-5 stale proof of criteria 14, 22 and 29 (finding 3): T20
 - Trip-5 note that a later APPROVE escalates T19's two `[behaviour]` assumptions: no task, since it is for the human
+- Trip-6 build judge findings (`trip-6/build-judge.md`): none, so no task
+- `feedback-1.md`, "mailto link on top of the text", the human's answer to the trip-6 build judge's question 1: T21; criterion 14 changes and criterion 32 is new; requirement 7, the requirements' Decisions and design §9 are amended
+- Trip-6 build judge question 2, a toast on a GET that gets no answer: `feedback-1.md` doesn't answer it; no task, and T19's `[behaviour]` assumption stays
 
 ## Run
-T20
+T21

@@ -54,7 +54,10 @@ must be rebased onto `f7fb2cf` before the build.
    less: the board by step, the "Needs you" list, the job drawer with
    Timeline, Docs, Trips and Logs tabs, the job actions (approve, feedback,
    run, discard, and the others the reference offers), browser notifications,
-   keyboard shortcuts and live refresh. The look is new.
+   keyboard shortcuts and live refresh. The look is new. One addition: an
+   email address in a rendered doc is a `mailto:` link over its text, where
+   today's dashboard shows it as plain text.
+   Changed by feedback-1.md
 8. The dashboard is served on `localhost`, with no auth.
 9. A job's docs (requirements, tech discovery, design, spec, test plan) stay
    in `.factory/jobs/<id>/docs/` and never leave the machine. They are never
@@ -171,6 +174,12 @@ must be rebased onto `f7fb2cf` before the build.
   are not committed to the branch and not pushed to `factory-proof/<id>`,
   which keeps carrying only proof files (design questions)
 - Playback of that change: confirmed (design questions)
+- Email addresses in a rendered doc: "mailto link on top of the text". This
+  answers the trip-6 build judge's question 1 with its option "Link them as
+  `mailto:`: allow `mailto:` in `safeHref` and add a test case", instead of
+  the plain text the old dashboard showed. A bare address and an `<…>`
+  address are `mailto:` links, and so is a `[text](mailto:…)` link
+  (feedback-1.md)
 
 ## Access
 
