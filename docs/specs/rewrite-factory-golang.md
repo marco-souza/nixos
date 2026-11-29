@@ -114,6 +114,25 @@ correction above:
 T19 fixes all three on the code as it is now and takes their proof.
 Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
 
+Revision, trip 6: T19 is built (`7261d92`) with its proof. The build judge
+(`trip-5/build-judge.md` in the job folder) sent the branch back with 3
+findings and no product question, so the requirements and design stand:
+
+- `safeHref` checks a link's raw destination, but goldmark resolves
+  backslash escapes and entity references only when it writes the href
+  (`util.URLEscape(dest, true)` in `renderLink`). So
+  `[a](/&#x2F;evil.example/x)` renders a live `<a href="//evil.example/x">`
+  (`internal/dashboard/markdown.go:45`);
+- only `[text](http…)` links get `target="_blank"`. A bare URL, an `<…>`
+  autolink and a relative file link open in the dashboard's own tab, which
+  throws away the board and the drawer (`markdown.go:50-57`). The reference
+  opened every rendered link in a new tab (`dashboard.html:562,566`);
+- criterion 30's proof lacks the "before" shot, and its second job has no
+  trips.
+
+T20 fixes the code as it is now and takes the stale and missing proof.
+Criteria 14, 29 and 30 change; no number moves.
+
 ## Requirements
 
 1. The branch contains `origin/main` at `f7fb2cf` (T1 merges it; the later
@@ -304,9 +323,17 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
       (`TestMarkdownIsSafe`);
     - in the same test, a link or autolink whose destination isn't http(s)
       with a host, relative or `#` (`javascript:`, `//host`) renders as its
-      label text, with no `<a>` around it and no `href=""`. An `https://`
-      link still opens in a new tab, and relative links and images still
-      point at the job's file endpoint;
+      label text, with no `<a>` around it and no `href=""`. The destination
+      is judged as goldmark writes it, after its backslash escapes and
+      entity references resolve: `[enc](/&#x2F;evil.example/x)`,
+      `[dec](/&#47;evil.example/x)`, `[named](/&sol;evil.example/x)` and a
+      reference link to the definition `[r]: /&#x2F;evil.example/x` render
+      as their labels too;
+    - in the same test, every link that stays opens in a new tab with
+      `target="_blank" rel="noopener noreferrer"`: a `[text](https://…)`
+      link, a bare `https://` URL that GFM links, an `<https://…>` autolink
+      and a relative file link. Relative links and images still point at
+      the job's file endpoint;
     - approve and retry get 409 while a live driver holds the lock;
     - every response carries
       `Content-Security-Policy: default-src 'self'; img-src 'self' data:` and
@@ -556,19 +583,27 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
       declaration;
     - `grep -rn CommitPaths internal` prints nothing.
     Proof: output of those commands
-29. In the drawer, a doc's raw HTML shows as text and an unsafe link is
-    plain text. Check: in the demo (`mise run demo`), open `dark-mode`'s
-    drawer, then Docs, then tech discovery:
+29. In the drawer, a doc's raw HTML shows as text, an unsafe link is plain
+    text, and a link opens in a new tab. Check: in the demo
+    (`mise run demo`), open `dark-mode`'s drawer, then Docs, then tech
+    discovery:
     - the second Findings bullet reads
       `A review once shipped this in a comment: <img src=x onerror=alert(1)> (it must show as text).`,
       tag included;
     - the fenced `<script>` block shows as code;
     - in Risks, "Old prototype" is plain text with no link style, and a
       click on it neither reloads the page nor closes the drawer, while
-      "the issue" is a link that opens in a new tab;
+      "the issue" is a link: a click opens it in a new browser tab, and the
+      dashboard's tab keeps its drawer open on the doc;
     - no alert opens, and the console shows no CSP error.
+    Then open `search-filters`' drawer, then Trips, then
+    `validation-e2e.env1.md`: the bare URL `https://qa-47.shop.acme.dev` is
+    a link, and a click opens it in a new tab while the dashboard's tab
+    keeps its drawer open on that file.
     Proof: screenshot of that doc in the drawer; the Risks bullet's
-    `outerHTML` as the browser tool reports it
+    `outerHTML` and the bare URL's `<a>` `outerHTML` as the browser tool
+    reports them; the browser tool's tab list after each of the two clicks;
+    a screenshot of the dashboard's tab after each click, drawer still open
 30. The drawer remembers each tab's pick while it stays on one job, and
     opens on the last tab used, as the reference's `drawer.pick` and
     `drawer.tab` do (`dashboard.html:1294-1320`). Check: in the demo:
@@ -576,8 +611,8 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
       Timeline, then Docs: `design` is still picked and shown. Then on
       Trips, pick a file other than the default, press → and ← on the tab
       bar to leave and come back: the same file is picked and shown;
-    - press Esc and open another job's card: it opens on Trips, the last
-      tab used, with that job's default pick;
+    - press Esc and open `order-history`'s card: it opens on Trips, the
+      last tab used, with that job's own default pick, not `rate-limit`'s;
     - "Read why" opens its tab at the reason file, and "Open logs" opens
       Logs, whatever tab was used last;
     - closing the drawer forgets the picks: reopening `rate-limit` shows
@@ -587,9 +622,9 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
     prints nothing.
     Proof: screenshots of Docs with `design` picked before and after the
     round trip through Timeline, of Trips after the ←/→ round trip, and of
-    the second job's drawer opened on Trips; the URL of the tab request
-    that brought Docs back, with its `pick=` parameter, from the browser
-    tool's request list; output of the `grep`
+    `order-history`'s drawer opened on Trips with its default pick; the URL
+    of the tab request that brought Docs back, with its `pick=` parameter,
+    from the browser tool's request list; output of the `grep`
 31. An action that gets no answer from the dashboard says so. Check: in the
     demo, with the page open, stop the demo server, then:
     - click Approve on the `search-filters` ticket: an error toast
@@ -655,6 +690,17 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
   toast over the drawer's ✕, the id twice in a toast, the csv-export seed's
   trips, the age badge wrap, C29's wording, the `FAKE_GH_DIR` step of the
   test plan, and `README.md:53`.
+- The notes the trip-5 build judge dismissed (its `## Dismissed`): the
+  commit message length, the trip-4 carry-overs, a `\`-prefixed relative
+  destination that 404s, a GET with no answer showing only the red dot,
+  focus after a failed Send, an HTML block as one paragraph, the email
+  autolink's lost angle brackets, the toast over the header's dot, design
+  §9's wording, and htmx's console errors during an outage.
+- Changing the demo seed in trip 6: `dark-mode`'s Risks bullet and
+  `search-filters`' `validation-e2e.env1.md` already hold the links
+  criterion 29 needs, and the tests cover the encoded `//host` forms.
+- Changing `app.js`, the templates or the server in trip 6: both link
+  findings are in `markdown.go`.
 
 ## Assumptions
 
@@ -781,6 +827,26 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
   proof of 16 and 17 stays valid and only the new behaviour is captured.
 - [impl] One task (T19) fixes the three findings and takes their proof:
   about six screenshots, against about thirty for T18.
+- [impl] `safeHref` judges a link's destination after the same three steps
+  goldmark runs when it writes the href (`util.UnescapePunctuations`,
+  `util.ResolveNumericReferences`, `util.ResolveEntityNames`, as in
+  `util.URLEscape(…, true)`). The node keeps its raw destination unless
+  `rewrite` replaces it, so goldmark still resolves it exactly once. That
+  fixes the cause, a check on text other than what is written, as the
+  reference's `safeHref` checked the text it then escaped
+  (`dashboard.html:535-539,562`). Storing the resolved form would let
+  goldmark resolve it a second time (`/&amp;#x2F;x` → `/&#x2F;x` → `//x`).
+- [impl] `rewrite` builds the file URL from the resolved destination, for
+  links and images alike, so the file endpoint gets the path the author
+  meant. Its output is query-escaped, so goldmark's own pass leaves it as
+  it is.
+- [impl] Every link the transformer keeps opens in a new tab, `#frag`
+  included: the reference's `inline()` gave every link
+  `target="_blank" rel="noopener noreferrer"` (`dashboard.html:562,566`),
+  and one rule needs no exception.
+- [impl] One task (T20) fixes both link findings and takes the stale and
+  missing proof: a small change to one file and its test, plus about ten
+  proof files.
 
 ## Tasks
 
@@ -1731,6 +1797,105 @@ Criterion 14 changes. Criteria 29, 30 and 31 are new; no number moves.
     tool: never commit it.
 - Done when: acceptance criteria 14, 22, 29, 30, 31
 
+### T20: Judge links as goldmark writes them, open every link in a new tab, complete criterion 30's proof
+- Specialist: frontend
+- Files: `internal/dashboard/markdown.go`,
+  `internal/dashboard/server_test.go`, `README.md` (module folder)
+- Pattern: Markdown: goldmark with the GFM extension and the `links` AST
+  transformer in `internal/dashboard/markdown.go`, with `html.WithUnsafe`
+  never set; safe links and link targets: the reference's `safeHref` and
+  `inline()`
+  (`git show f7fb2cf:stow/factory/.local/share/factory/dashboard.html`,
+  `:535-539,561-566`); goldmark's own resolution: `util.URLEscape(…, true)`
+  in goldmark v1.8.7 (`util/util.go:688-693`), which `renderLink` calls
+  (`renderer/html/html.go:590`); tests:
+  `internal/dashboard/server_test.go`
+- Does:
+  - Trip-5 build judge finding 1 (`markdown.go:45,49`): `safeHref` checks
+    the raw destination, and goldmark resolves backslash escapes and
+    entity references only when it writes the href.
+    - In the `links` transformer, resolve a `*ast.Link`'s or
+      `*ast.Image`'s destination once, with the three steps
+      `util.URLEscape(…, true)` runs: `util.UnescapePunctuations`, then
+      `util.ResolveNumericReferences`, then `util.ResolveEntityNames`. A
+      link to a reference definition holds the definition's raw
+      destination, so it goes the same way.
+    - Pass a link's resolved form to `safeHref`. A link that fails is
+      unlinked as now.
+    - `rewrite` takes the resolved form and reports whether it built a
+      file URL. Only then does the node's `Destination` change, to that
+      URL. A destination that `rewrite` leaves alone (a scheme, `#`, `/`,
+      `\`) keeps its raw bytes, so goldmark resolves it exactly once, as
+      now. Never store the resolved form itself: goldmark would resolve it
+      again (`/&amp;#x2F;x` → `/&#x2F;x` → `//x`).
+    - `*ast.AutoLink` needs no change for this finding: `renderAutoLink`
+      writes `n.URL(source)` with no resolution
+      (`util.URLEscape(…, false)`, `html.go:513`), so `safeHref` already
+      sees what is written.
+  - Finding 2 (`markdown.go:50-57`, `server_test.go:196`): every link the
+    transformer keeps gets `target="_blank"` and
+    `rel="noopener noreferrer"`, as the reference's `inline()` gave every
+    link (`dashboard.html:562,566`):
+    - a `*ast.Link`, whatever its destination: http(s), a rewritten
+      relative file link, `/path` or `#frag`;
+    - a kept `*ast.AutoLink`: a bare URL that GFM links, `<https://…>`,
+      `www.…`. goldmark writes an autolink's attributes
+      (`html.go:521-524`).
+  - `TestMarkdownIsSafe`: keep the fixture's lines and assertions, except
+    the two `target` assertions changed below, and add:
+    - `[enc](/&#x2F;evil.example/x)`, `[dec](/&#47;evil.example/x)`,
+      `[named](/&sol;evil.example/x)`, and `[refd][r]` with the definition
+      `[r]: /&#x2F;evil.example/x` on its own line. `enc`, `dec`, `named`
+      and `refd` are in the body, and no `<a>` holds any of them (the
+      existing label regexp). `href="//` stays in the forbidden list;
+    - `see https://github.com/o/r/pull/1 here` and
+      `<https://example.com/x>`. The body holds
+      `<a href="https://github.com/o/r/pull/1" target="_blank" rel="noopener noreferrer">`
+      and
+      `<a href="https://example.com/x" target="_blank" rel="noopener noreferrer">`;
+    - the `https://example.com` link's assertion becomes
+      `href="https://example.com" target="_blank" rel="noopener noreferrer"`,
+      and the relative link's becomes
+      `<a href="/jobs/<id>/file?path=x.md" target="_blank" rel="noopener noreferrer">rel</a>`.
+  - Comments: the `links` comment says every kept link opens in a new tab
+    and an unsafe one renders as its label; `safeHref`'s says it judges
+    the resolved destination, and writes `\\host` as the code checks it;
+    `render`'s reads as one paragraph (it breaks after "rel is the" now,
+    `markdown.go:140-143`).
+  - Package `README.md`, the "Dashboard" convention (`README.md:232-233`):
+    a link's destination is judged after goldmark resolves its escapes and
+    entities, and every link opens in a new tab.
+  - Finding 3, criterion 30's proof. `app.js` doesn't change, so leave
+    `ac30-trips-after-arrows.png`, `ac30-tab-request.txt` and
+    `ac30-grep.txt` alone. In one pass on `rate-limit`, take
+    `ac30-docs-before-roundtrip.png` (Docs with `design` picked, before
+    Timeline) and retake `ac30-docs-after-roundtrip.png`. Replace
+    `ac30-second-job-trips.png` with `order-history`'s drawer opened on
+    Trips, the last tab used, showing its default pick.
+  - Check in a browser against a demo built from HEAD: `mise run demo` in
+    the module folder, or
+    `go run ./internal/testkit/demo -dir <folder> -port <free port>` when
+    8000 is taken. Never use the factory's Target or any other server that
+    was already running. Retake the proof of criterion 29 in full,
+    replacing every `ac29-*` file:
+    - the doc screenshot and the Risks bullet's `outerHTML`;
+    - the bare URL's `<a>` `outerHTML` on `search-filters`'
+      `validation-e2e.env1.md`;
+    - after a click on "the issue", and again after a click on the bare
+      URL: the browser tool's tab list, which shows a new tab, and a
+      screenshot of the dashboard's tab with the drawer still open. The
+      new tab may fail to load (the demo hosts are fake, and the sandbox
+      may block the network); that it opened is what counts;
+    - no screenshot may show a toast that its criterion doesn't expect.
+  - `go test -race -count=1 ./internal/dashboard/`, `mise run check` and
+    `go test -race -count=1 ./...` in the module folder must pass. Retake
+    `ac14-tests.txt`, `ac14-curl.txt`, `ac22-check.txt` and
+    `ac22-tests.txt` from the new HEAD, replacing the stale files.
+  - Commit only the files you changed, by name. The untracked
+    `.playwright-mcp/` folder at the worktree root comes from the browser
+    tool: never commit it.
+- Done when: acceptance criteria 14, 22, 29, 30
+
 ## Review
 Lenses: product, code, security, ux, ui
 The dashboard is rebuilt with a new stack and look, so a user sees the
@@ -1741,7 +1906,9 @@ needs-you count in the tab title from the first load, and scrolls the
 picked file into view when the drawer opens or a tab switches. Trip 5
 shows a doc's raw HTML as text and unsafe links as plain text, keeps each
 drawer tab's pick and the last tab used, and toasts an action that can't
-reach the server.
+reach the server. Trip 6 opens every link in a rendered doc in a new tab,
+bare URLs and relative file links included, and keeps an encoded `//host`
+link as plain text.
 
 ## Changes
 - Build judge finding 1, "Read why" and "Open logs" break the drawer (`trip-1/build-judge.md`): T12
@@ -1774,6 +1941,11 @@ reach the server.
 - Trip-4 validation finding 2, the drawer forgets a tab's pick and always opens on Timeline: T19; criterion 30 is new
 - Trip-4 validation finding 3, an action that can't reach the server fails silently: T19; criterion 31 is new
 - Trip-4 validation note that the trip-4 build judge's questions aren't escalated again: no task
+- Trip-5 build judge finding 1, an entity- or escape-encoded `//host` gets past `safeHref` (`trip-5/build-judge.md`): T20; criterion 14 names the encoded forms
+- Trip-5 finding 2, bare URLs, autolinks and relative file links open in the dashboard's own tab: T20; criteria 14 and 29 say every kept link opens in a new tab
+- Trip-5 finding 3, criterion 30's proof lacks the "before" shot and a second job with trips: T20; criterion 30 names `order-history`
+- Trip-5 stale proof of criteria 14, 22 and 29 (finding 3): T20
+- Trip-5 note that a later APPROVE escalates T19's two `[behaviour]` assumptions: no task, since it is for the human
 
 ## Run
-T19
+T20
