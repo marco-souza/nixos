@@ -32,14 +32,117 @@
 .ticket.k-env { border-color: var(--color-warning); }
 .ticket.k-failure { border-color: var(--color-error); }
 
-.col-head {
-  border-top: 3px solid var(--color-base-content);
+/* The lanes: a row from md up, a stack below. A shut lane keeps only its head,
+   a strip with its name down the side; its cards stay in the page, hidden. */
+.lanes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-.col-Discovery { border-color: var(--color-secondary); }
-.col-Building { border-color: var(--color-info); }
-.col-Validation { border-color: var(--color-success); }
-.col-Deploy { border-color: var(--color-primary); }
-.col-Done { border-color: color-mix(in oklab, var(--color-base-content) 40%, transparent); }
+.lane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--radius-box);
+  background: color-mix(in oklab, var(--color-base-100) 45%, transparent);
+}
+.lane-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 12px;
+  border-top: 3px solid color-mix(in oklab, var(--color-base-content) 40%, transparent);
+  border-radius: var(--radius-box) var(--radius-box) 0 0;
+  text-align: left;
+  cursor: pointer;
+}
+.lane-head:hover {
+  background: color-mix(in oklab, var(--color-base-content) 6%, transparent);
+}
+.lane-head:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: -2px;
+}
+.lane-head::after {
+  content: "▾";
+  margin-left: auto;
+  font-size: 11px;
+  opacity: 0.5;
+  transition: rotate 0.15s;
+}
+.lane-head[aria-expanded="false"]::after {
+  rotate: -90deg;
+}
+.lane-needs .lane-head { border-color: var(--color-warning); }
+.lane-discovery .lane-head { border-color: var(--color-secondary); }
+.lane-building .lane-head { border-color: var(--color-info); }
+.lane-validation .lane-head { border-color: var(--color-success); }
+.lane-deploy .lane-head { border-color: var(--color-primary); }
+.lane-body {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 4px 10px 12px;
+}
+.lane.shut .lane-body {
+  display: none;
+}
+.lane-step {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+.lane-step span {
+  margin-left: 4px;
+  font-weight: 400;
+}
+@media (min-width: 768px) {
+  .lanes {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .lane {
+    flex: 1 1 0;
+    min-width: 220px;
+  }
+  .lane-needs {
+    flex-grow: 1.4;
+    min-width: 320px;
+  }
+  .lane.shut {
+    flex: 0 0 44px;
+    min-width: 0;
+  }
+  .lane.shut .lane-head {
+    flex: 1;
+    flex-direction: column;
+    padding: 12px 0;
+    border-radius: var(--radius-box);
+  }
+  .lane.shut .lane-name {
+    writing-mode: vertical-rl;
+  }
+  .lane.shut .lane-head::after {
+    display: none;
+  }
+}
+
+/* A card's last move; yours stand out from the factory's. */
+.stamp {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  opacity: 0.55;
+}
+.stamp-you {
+  color: var(--color-accent);
+  opacity: 0.9;
+}
 
 /* The drawer slides in from the right over a scrim. */
 .overlay {

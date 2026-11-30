@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -372,6 +373,92 @@ func TestBoardChips(t *testing.T) {
 	f.save(t, func(j *job.Job) { j.Stage = job.StageDiscarded })
 	if got = f.do(t, http.MethodGet, "/board?discarded=1", nil).Body.String(); strings.Contains(got, ` verdicts"`) {
 		t.Error("a discarded job shows chips")
+	}
+}
+
+var laneTag = regexp.MustCompile(`<section class="([^"]*)" data-lane="([a-z]+)"`)
+
+// lanesOf is the board's lanes in order: key, classes and the markup up to the next lane.
+func lanesOf(t *testing.T, body string) (keys []string, class, inner map[string]string) {
+	t.Helper()
+	class, inner = map[string]string{}, map[string]string{}
+	at := laneTag.FindAllStringSubmatchIndex(body, -1)
+	for i, m := range at {
+		end := len(body)
+		if i+1 < len(at) {
+			end = at[i+1][0]
+		}
+		k := body[m[4]:m[5]]
+		keys = append(keys, k)
+		class[k], inner[k] = body[m[2]:m[3]], body[m[0]:end]
+	}
+	return keys, class, inner
+}
+
+func shut(class string) bool { return slices.Contains(strings.Fields(class), "shut") }
+
+func TestBoardLanes(t *testing.T) {
+	f := newFixture(t)
+	board := func(cookie string) string {
+		return f.do(t, http.MethodGet, "/board", func(r *http.Request) {
+			if cookie != "" {
+				r.Header.Set("Cookie", "lanes="+cookie)
+			}
+		}).Body.String()
+	}
+	// The review waits on the human: the needs lane holds its ticket, the empty lanes are shut.
+	keys, class, inner := lanesOf(t, board(""))
+	if want := []string{"needs", "discovery", "building", "validation", "deploy", "done"}; !slices.Equal(keys, want) {
+		t.Fatalf("lanes %v, want %v", keys, want)
+	}
+	if shut(class["needs"]) || !strings.Contains(inner["needs"], `id="t-`+jobID+`"`) {
+		t.Errorf("needs lane: class %q, want it open with the ticket", class["needs"])
+	}
+	for _, k := range keys[1:] {
+		if !shut(class[k]) {
+			t.Errorf("empty lane %s is open", k)
+		}
+	}
+	// A running job: its lane opens, under a heading for its step.
+	f.save(t, func(j *job.Job) { j.Stage, j.WaitingFor = job.StageReview, "" })
+	_, class, inner = lanesOf(t, board(""))
+	if !shut(class["needs"]) || shut(class["building"]) {
+		t.Errorf("needs %q, building %q: want needs shut, building open", class["needs"], class["building"])
+	}
+	if !regexp.MustCompile(`class="lane-step"[^>]*>review\b[\s\S]*id="c-` + jobID + `"`).MatchString(inner["building"]) {
+		t.Errorf("building lane lacks the review step over the card:\n%s", inner["building"])
+	}
+	// The cookie wins: Building shut by hand still holds its card, Deploy opened by hand shows its empty line.
+	_, class, inner = lanesOf(t, board("-building.+deploy.junk.+"))
+	if !shut(class["building"]) || !strings.Contains(inner["building"], `id="c-`+jobID+`"`) {
+		t.Errorf("building shut by hand: class %q, card kept: %v", class["building"], strings.Contains(inner["building"], `id="c-`+jobID+`"`))
+	}
+	if shut(class["deploy"]) || !strings.Contains(inner["deploy"], "Nothing being shipped") {
+		t.Errorf("deploy opened by hand: class %q", class["deploy"])
+	}
+	if !strings.Contains(inner["building"], `aria-expanded="false"`) || !strings.Contains(inner["deploy"], `aria-expanded="true"`) {
+		t.Error("the lane heads' aria-expanded don't follow the lanes")
+	}
+}
+
+func TestCardStamp(t *testing.T) {
+	f := newFixture(t)
+	board := func() string { return f.do(t, http.MethodGet, "/board", nil).Body.String() }
+	f.save(t, func(j *job.Job) { j.Stage, j.WaitingFor, j.Trip = job.StagePlanning, "", 2 })
+	// The factory's last move, with the verdict that made it.
+	f.writeDoc(t, "activity.log", "14:02:33 review → build-judge (code CHANGES; product PASS)\n14:05:10 build-judge → planning (CHANGES)\n14:05:11 start planner (claude, opus)\n")
+	if got := board(); !strings.Contains(got, `<p class="stamp" title="judge → plan · CHANGES at 14:05:10">judge → plan · CHANGES · 14:05</p>`) {
+		t.Errorf("no factory stamp:\n%s", got)
+	}
+	// A human command is yours.
+	f.writeDoc(t, "activity.log", "14:05:10 build-judge → needs-human (trip cap (2) reached)\n14:07:00 retry: needs-human → planning\n")
+	if got := board(); !strings.Contains(got, `<p class="stamp stamp-you" title="you retried at 14:07:00">you retried · 14:07</p>`) {
+		t.Errorf("no stamp of yours:\n%s", got)
+	}
+	// A ticket has none.
+	f.save(t, func(j *job.Job) { j.Stage, j.WaitingFor = job.StageHumanReview, job.WaitHumanReview })
+	if got := board(); strings.Contains(got, `class="stamp`) {
+		t.Error("a ticket shows a stamp")
 	}
 }
 

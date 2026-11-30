@@ -243,3 +243,7 @@ everything else is under `internal/`.
   Every focusable control in a polled region has an id unique in the page,
   so htmx restores focus after a swap. A poll list swaps its children, never
   its scroller. Small labels such as verdict chips are daisyUI badges.
+  The board is lanes (needs you, the pipeline groups, done). An empty lane
+  is shut unless the reader opened it; the reader's opens and shuts live in
+  the `lanes` cookie (`+deploy.-building`), which the server reads, so a poll
+  renders them. A card's stamp is the last stage line of its `activity.log`.

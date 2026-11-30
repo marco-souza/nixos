@@ -1,5 +1,6 @@
-// What htmx can't do: toasts, notifications, shortcuts, log follow and the
-// drawer's open state. Everything else is server-rendered fragments.
+// What htmx can't do: toasts, notifications, shortcuts, log follow, the
+// drawer's open state, lane toggles and cards sliding between lanes.
+// Everything else is server-rendered fragments.
 'use strict'
 
 const $ = (id) => document.getElementById(id)
@@ -60,6 +61,61 @@ function setDrawer(open) {
   }
 }
 let opener = { id: '', job: '' }
+
+// ==== Lanes: a head click shows or hides its lane; the lanes cookie keeps it ====
+
+// The marks the server reads: `+deploy.-building` opens Deploy and shuts Building.
+function laneMarks() {
+  const raw = /(?:^|; )lanes=([^;]*)/.exec(document.cookie)?.[1] ?? ''
+  return new Map(raw.split('.').filter((m) => /^[+-][a-z]+$/.test(m)).map((m) => [m.slice(1), m[0]]))
+}
+
+function toggleLane(head) {
+  const lane = head.closest('[data-lane]')
+  const shut = lane.classList.toggle('shut')
+  head.setAttribute('aria-expanded', String(!shut))
+  const marks = laneMarks()
+  marks.set(lane.dataset.lane, shut ? '-' : '+')
+  document.cookie = `lanes=${[...marks].map(([k, v]) => v + k).join('.')}; path=/; max-age=31536000; samesite=strict`
+}
+
+// ==== Moves: a card that changed lanes slides over from where it was ====
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+let places = null // job id -> its lane and box, taken just before a board swap
+
+// Each card's lane and box: its own, or its lane's head when the lane is shut.
+function placesNow() {
+  const m = new Map()
+  for (const el of document.querySelectorAll('#board [data-card]')) {
+    const lane = el.closest('[data-lane]')
+    const box = (el.offsetParent ? el : lane?.querySelector('.lane-head'))?.getBoundingClientRect()
+    m.set(el.dataset.job, { lane: lane?.dataset.lane, box })
+  }
+  return m
+}
+
+// Runs right after the swap, before the page paints. A card that lands in a
+// shut lane lights up the lane's head instead.
+function slide() {
+  const was = places
+  places = null
+  if (!was || calm.matches) return
+  for (const el of document.querySelectorAll('#board [data-card]')) {
+    const from = was.get(el.dataset.job)
+    const lane = el.closest('[data-lane]')
+    if (!from?.box || !lane || from.lane === lane.dataset.lane) continue
+    if (!el.offsetParent) {
+      const info = getComputedStyle(document.documentElement).getPropertyValue('--color-info').trim()
+      lane.querySelector('.lane-head').animate([{ boxShadow: `inset 0 0 0 2px ${info}` }, { boxShadow: 'inset 0 0 0 2px transparent' }], { duration: 1200, easing: 'ease-out' })
+      continue
+    }
+    const to = el.getBoundingClientRect()
+    el.animate([{ transform: `translate(${from.box.left - to.left}px, ${from.box.top - to.top}px)` }, { transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2, .8, .2, 1)' })
+  }
+}
+
+htmx.on('htmx:afterSwap', slide)
 
 // ==== Polls: toasts on stage changes, notifications, the sync dot ====
 
@@ -129,6 +185,8 @@ htmx.on('htmx:sendError', (e) => {
 htmx.on('htmx:beforeSwap', (e) => {
   const d = e.detail
   const path = d.pathInfo.requestPath
+  // A poll, a toggle or an action's answer: remember where the cards were.
+  if (d.shouldSwap && d.target?.id === 'board') places = placesNow()
   opened = [...document.querySelectorAll('details[open][id]')].map((el) => el.id)
   // A refused action: the body is the server's message.
   if (d.requestConfig.verb === 'post' && d.xhr.status >= 400) {
@@ -192,6 +250,8 @@ htmx.on('htmx:afterSettle', (e) => {
 
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return setDrawer(false)
+  const head = e.target.closest('[data-lane-toggle]')
+  if (head) return toggleLane(head)
   const dlg = e.target.closest('[data-dialog]')
   if (dlg) return $(dlg.dataset.dialog).showModal()
   const pick = e.target.closest('.pick')

@@ -257,30 +257,49 @@ func ProofCoverage(criteria []int, proofFiles []string) []int {
 	return missing
 }
 
+// CurrentStep is the job's current step: the one it resumes when it waits
+// on the human. False when the stage is not a step, such as done.
+func CurrentStep(j job.Job) (Step, bool) {
+	current := j.Stage
+	if j.Stage == job.StageNeedsHuman {
+		current = j.ResumeStage
+	}
+	steps := Steps(j)
+	i := slices.IndexFunc(steps, func(s Step) bool { return s.Stage == current })
+	if i < 0 {
+		return Step{}, false
+	}
+	return steps[i], true
+}
+
 // StepLabel is the job's current step with its verdict counter, as
 // `review (3/5)`. It is "" when the stage is not a step, such as done.
 func StepLabel(j job.Job) string {
-	current := j.Stage
-	if j.Stage == job.StageNeedsHuman {
-		current = j.ResumeStage
-	}
-	i := slices.IndexFunc(Steps(j), func(s Step) bool { return s.Stage == current })
-	if i < 0 {
+	s, ok := CurrentStep(j)
+	if !ok {
 		return ""
 	}
-	return Steps(j)[i].Label + stepCounter(j, current)
+	return s.Label + stepCounter(j, s.Stage)
 }
 
-// GroupOf is the pipeline group (a board column) of the job's current step;
+// GroupOf is the pipeline group (a board lane) of the job's current step;
 // "" when the stage is not a step.
 func GroupOf(j job.Job) string {
-	current := j.Stage
-	if j.Stage == job.StageNeedsHuman {
-		current = j.ResumeStage
+	s, _ := CurrentStep(j)
+	return s.Group
+}
+
+// Rank is the stage's place in the pipeline, for ordering; -1 when it is
+// not a step.
+func Rank(stage job.Stage) int {
+	return slices.IndexFunc(allSteps, func(s Step) bool { return s.Stage == stage })
+}
+
+// StageLabel is the stage's step label, as `judge`; the stage itself when
+// it is not a step, such as done.
+func StageLabel(stage job.Stage) string {
+	if i := Rank(stage); i >= 0 {
+		return allSteps[i].Label
 	}
-	i := slices.IndexFunc(Steps(j), func(s Step) bool { return s.Stage == current })
-	if i < 0 {
-		return ""
-	}
-	return Steps(j)[i].Group
+	return string(stage)
 }

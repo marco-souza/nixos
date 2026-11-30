@@ -1,12 +1,16 @@
 package dashboard
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"maps"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -18,6 +22,7 @@ import (
 	"github.com/marco-souza/nixos/stow/factory/internal/config"
 	"github.com/marco-souza/nixos/stow/factory/internal/handoff"
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
+	"github.com/marco-souza/nixos/stow/factory/internal/machine"
 	"github.com/marco-souza/nixos/stow/factory/internal/ui"
 )
 
@@ -41,14 +46,22 @@ const (
 	actLogs     = "logs"
 )
 
+const (
+	needsLane = "Needs you"
+	doneLane  = "Done"
+)
+
 var (
-	columnNames = append(slices.Clone(ui.Groups), "Done")
-	emptyColumn = map[string]string{
+	// laneNames are the board's lanes, in order: the human's, the pipeline's
+	// groups, then the finished jobs.
+	laneNames = slices.Concat([]string{needsLane}, ui.Groups, []string{doneLane})
+	emptyLane = map[string]string{
+		needsLane:    "Nothing needs you. The factory is on it.",
 		"Discovery":  "Nothing being explored",
 		"Building":   "Nothing being built",
 		"Validation": "Nothing in validation",
 		"Deploy":     "Nothing being shipped",
-		"Done":       "Nothing finished yet",
+		doneLane:     "Nothing finished yet",
 	}
 )
 
@@ -65,6 +78,8 @@ type jobView struct {
 	PR, QAURL   string
 	PRNumber    string
 	Running     []string
+	// Stamp is a card's last move; nil on tickets.
+	Stamp *stamp
 	// Note is the one line a finished job shows.
 	Note      string
 	Final     bool
@@ -177,22 +192,52 @@ type hintPart struct {
 
 func (v jobView) Has(action string) bool { return slices.Contains(v.Actions, action) }
 
-type column struct {
-	Name  string
-	Jobs  []jobView
-	Empty string
-	// Discarded are the discarded jobs of the Done column.
+// lane is a column of the board. A shut lane shows only its head; its cards
+// stay in the page, hidden, so a click opens it at once.
+type lane struct {
+	Key, Name, Empty string
+	Count            int
+	Shut             bool
+	Sections         []section
+	// Discarded are the discarded jobs of the Done lane.
 	Discarded []jobView
+}
+
+// section is a lane's jobs at one step. Label is "" in a lane without
+// steps: the needs and done lanes.
+type section struct {
+	Label string
+	Jobs  []jobView
+}
+
+// laneKey is the lane's id in the page and the lanes cookie: its first word,
+// lowercase.
+func laneKey(name string) string { return strings.ToLower(strings.Fields(name)[0]) }
+
+// laneMarks are the lanes the reader opened (true) or shut (false) by hand,
+// from the lanes cookie: `+deploy.-building`. A lane with no mark is shut
+// when it is empty.
+func laneMarks(r *http.Request) map[string]bool {
+	marks := map[string]bool{}
+	c, err := r.Cookie("lanes")
+	if err != nil {
+		return marks
+	}
+	for _, m := range strings.Split(c.Value, ".") {
+		if len(m) > 1 && (m[0] == '+' || m[0] == '-') {
+			marks[m[1:]] = m[0] == '+'
+		}
+	}
+	return marks
 }
 
 // boardView is the /board fragment.
 type boardView struct {
-	Project       string
-	Needs         []jobView
-	Columns       []column
-	Running, Done int
-	ShowDiscarded bool
-	Empty         bool
+	Project              string
+	Lanes                []lane
+	Needs, Running, Done int
+	ShowDiscarded        bool
+	Empty                bool
 	// OOB asks htmx to swap the header counts and the title along. It and
 	// Sig stay out of the hash, so a full render and a poll agree.
 	OOB bool   `json:"-"`
@@ -210,42 +255,158 @@ func sigOf(v any) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-func (b boardView) NeedsCount() int { return len(b.Needs) }
+// stepCard is a running job's card with its step, for its lane's sections.
+type stepCard struct {
+	view  jobView
+	label string
+	rank  int
+}
 
-func (s *Server) buildBoard(showDiscarded bool) boardView {
+func (s *Server) buildBoard(showDiscarded bool, marks map[string]bool) boardView {
 	jobs := job.List(s.repo)
 	b := boardView{Project: s.project, ShowDiscarded: showDiscarded, Empty: len(jobs) == 0}
-	for _, n := range columnNames {
-		b.Columns = append(b.Columns, column{Name: n, Empty: emptyColumn[n]})
-	}
 	var waiting []job.Job
+	var done, discarded []jobView
+	running := map[string][]stepCard{}
 	for _, j := range jobs {
 		switch {
 		case ui.NeedsYou(j):
 			waiting = append(waiting, j)
 		case j.Stage == job.StageDiscarded:
-			c := &b.Columns[len(b.Columns)-1]
-			c.Discarded = append(c.Discarded, s.cardView(j))
+			discarded = append(discarded, s.laneCard(j))
 		case j.Stage == job.StageDone:
-			c := &b.Columns[len(b.Columns)-1]
-			c.Jobs = append(c.Jobs, s.cardView(j))
-			b.Done++
+			done = append(done, s.laneCard(j))
 		default:
-			i := slices.Index(columnNames, ui.GroupOf(j))
-			if i < 0 {
-				i = 0
+			c := stepCard{view: s.laneCard(j), label: string(j.Stage), rank: ui.Rank(j.Stage)}
+			if st, ok := ui.CurrentStep(j); ok {
+				c.label, c.rank = st.Label, ui.Rank(st.Stage)
 			}
-			b.Columns[i].Jobs = append(b.Columns[i].Jobs, s.cardView(j))
-			b.Running++
+			group := ui.GroupOf(j)
+			if !slices.Contains(ui.Groups, group) {
+				group = ui.Groups[0]
+			}
+			running[group] = append(running[group], c)
 		}
 	}
 	// The longest wait first.
 	slices.SortStableFunc(waiting, func(a, c job.Job) int { return waitedSince(a).Compare(waitedSince(c)) })
-	for _, j := range waiting {
-		b.Needs = append(b.Needs, s.cardView(j))
+	for _, name := range laneNames {
+		l := lane{Key: laneKey(name), Name: name, Empty: emptyLane[name]}
+		switch name {
+		case needsLane:
+			var tickets []jobView
+			for _, j := range waiting {
+				tickets = append(tickets, s.cardView(j))
+			}
+			l.Sections = flat(tickets)
+		case doneLane:
+			l.Sections, l.Discarded = flat(done), discarded
+		default:
+			l.Sections = sections(running[name])
+		}
+		for _, sec := range l.Sections {
+			l.Count += len(sec.Jobs)
+		}
+		if open, marked := marks[l.Key]; marked {
+			l.Shut = !open
+		} else {
+			l.Shut = l.Count == 0
+		}
+		b.Lanes = append(b.Lanes, l)
 	}
+	b.Needs, b.Running, b.Done = len(waiting), len(jobs)-len(waiting)-len(done)-len(discarded), len(done)
 	b.Sig = sigOf(b)
 	return b
+}
+
+// flat is one unlabeled section of jobs; none when there are no jobs.
+func flat(jobs []jobView) []section {
+	if len(jobs) == 0 {
+		return nil
+	}
+	return []section{{Jobs: jobs}}
+}
+
+// sections groups a lane's cards by step, in pipeline order.
+func sections(cards []stepCard) []section {
+	slices.SortStableFunc(cards, func(a, b stepCard) int { return cmp.Compare(a.rank, b.rank) })
+	var out []section
+	for i, c := range cards {
+		if i == 0 || c.rank != cards[i-1].rank {
+			out = append(out, section{Label: c.label})
+		}
+		last := &out[len(out)-1]
+		last.Jobs = append(last.Jobs, c.view)
+	}
+	return out
+}
+
+// laneCard is j as a card, with the stamp of its last move.
+func (s *Server) laneCard(j job.Job) jobView {
+	v := s.cardView(j)
+	v.Stamp = lastMove(job.NewPaths(s.repo, j.ID).ActivityLog)
+	return v
+}
+
+// stamp is a card's last move: whether you made it, what it was, and its
+// time of day, `15:04:05`.
+type stamp struct {
+	You      bool
+	Text, At string
+}
+
+// Short is the stamp's time without the seconds.
+func (s stamp) Short() string { return s.At[:5] }
+
+const stampTail = 4 << 10
+
+var (
+	// moveLine is a stage line of activity.log: `15:04:05 [<command>: ]<from> → <to>[ (<detail>)]`.
+	moveLine  = regexp.MustCompile(`^(\d\d:\d\d:\d\d) (?:([a-z]+): )?([a-z-]+) → ([a-z-]+)(?: \((.*)\))?$`)
+	yourMoves = map[machine.CommandKind]string{
+		machine.CmdApprove:  "you approved",
+		machine.CmdFeedback: "you sent feedback",
+		machine.CmdRetry:    "you retried",
+		machine.CmdUnblock:  "you unblocked",
+		machine.CmdDiscard:  "you discarded",
+	}
+)
+
+// lastMove is the stamp of the last stage line in the tail of the activity
+// log; nil when there is none.
+func lastMove(file string) *stamp {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil
+	}
+	off := max(0, info.Size()-stampTail)
+	buf := make([]byte, info.Size()-off)
+	if _, err := f.ReadAt(buf, off); err != nil && !errors.Is(err, io.EOF) {
+		return nil
+	}
+	for _, l := range slices.Backward(strings.Split(string(buf), "\n")) {
+		m := moveLine.FindStringSubmatch(l)
+		switch {
+		case m == nil:
+			continue
+		case m[2] != "":
+			if text, ok := yourMoves[machine.CommandKind(m[2])]; ok {
+				return &stamp{You: true, Text: text, At: m[1]}
+			}
+			continue
+		}
+		text := ui.StageLabel(job.Stage(m[3])) + " → " + ui.StageLabel(job.Stage(m[4]))
+		if m[5] != "" {
+			text += " · " + m[5]
+		}
+		return &stamp{Text: text, At: m[1]}
+	}
+	return nil
 }
 
 func waitedSince(j job.Job) time.Time {

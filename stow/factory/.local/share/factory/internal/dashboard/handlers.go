@@ -63,11 +63,11 @@ func fail(w http.ResponseWriter, err error) {
 func showDiscarded(r *http.Request) bool { return r.FormValue("discarded") == "1" }
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "page", s.buildBoard(showDiscarded(r)))
+	s.render(w, "page", s.buildBoard(showDiscarded(r), laneMarks(r)))
 }
 
 func (s *Server) boardHandler(w http.ResponseWriter, r *http.Request) {
-	b := s.buildBoard(showDiscarded(r))
+	b := s.buildBoard(showDiscarded(r), laneMarks(r))
 	if sig := r.URL.Query().Get("sig"); sig != "" && sig == b.Sig {
 		w.WriteHeader(http.StatusNoContent) // htmx swaps nothing: focus and scroll stay
 		return
@@ -649,7 +649,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	b := s.buildBoard(showDiscarded(r))
+	b := s.buildBoard(showDiscarded(r), laneMarks(r))
 	b.OOB = true
 	w.Header().Set("HX-Retarget", "#board")
 	w.Header().Set("HX-Reswap", "outerHTML")

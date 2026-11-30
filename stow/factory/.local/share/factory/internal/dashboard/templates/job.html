@@ -51,10 +51,12 @@
       <span class="ml-auto text-xs opacity-60" title="Last update">{{.Ago}}</span>
     </div>
     <p class="text-sm font-semibold leading-snug [overflow-wrap:anywhere]{{if .Discarded}} line-through opacity-60{{end}}">{{if .Feature}}{{.Feature}}{{else}}No feature text{{end}}</p>
-    {{if .Note}}<p class="text-xs opacity-70">{{.Note}}</p>{{else if .Step}}<p class="text-xs opacity-80"><b>{{.Step}}</b></p>{{end}}
+    {{/* No step line: the card sits under its step's heading. */}}
+    {{if .Note}}<p class="text-xs opacity-70">{{.Note}}</p>{{end}}
     {{if .Running}}<div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-info" aria-label="Running agents">{{range .Running}}<span class="inline-flex items-center gap-1 font-mono"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{{.}}</span>{{end}}</div>{{end}}
     {{template "chips" .}}
     {{if or .PR .QAURL}}<div class="flex flex-wrap gap-x-3 text-xs">{{if .PR}}<a id="c-link-pr-{{.ID}}" class="link" href="{{.PR}}" target="_blank" rel="noopener noreferrer">PR {{.PRNumber}}</a>{{end}}{{if .QAURL}}<a id="c-link-qa-{{.ID}}" class="link" href="{{.QAURL}}" target="_blank" rel="noopener noreferrer">QA env</a>{{end}}</div>{{end}}
+    {{with .Stamp}}<p class="stamp{{if .You}} stamp-you{{end}}" title="{{.Text}} at {{.At}}">{{.Text}} · {{.Short}}</p>{{end}}
   </div>
 </article>
 {{end}}
