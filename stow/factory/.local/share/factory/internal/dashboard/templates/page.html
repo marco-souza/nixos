@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="htmx-config" content='{"allowEval":false,"includeIndicatorStyles":false,"attributesToSettle":["class","width","height"]}'>
 <title>{{template "title" .}}</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js"></script>
 <script src="/static/app.js" defer></script>
 </head>
 <body class="min-h-screen bg-base-200 text-base-content" hx-headers='{"X-Factory":"1"}'>
 <header class="topbar">
-  <p class="brand">Software Factory</p>
+  <p class="brand"><img src="/static/logo.svg" alt="" width="20" height="20">Software Factory</p>
   <div class="topbar-row">
     <span id="sync" class="topbar-btn" role="status" title="Live: the board updates every 2 s"><span id="sync-dot" class="status status-success"></span><span id="sync-text" class="sr-only">Live</span></span>
     <h1 class="topbar-title">{{.Project}}</h1>

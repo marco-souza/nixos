@@ -279,6 +279,20 @@ func TestPageConfiguresHTMXForTheCSP(t *testing.T) {
 	}
 }
 
+func TestLogo(t *testing.T) {
+	f := newFixture(t)
+	body := f.do(t, http.MethodGet, "/", nil).Body.String()
+	for _, want := range []string{`<link rel="icon" href="/static/logo.svg" type="image/svg+xml">`, `<img src="/static/logo.svg"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page lacks %s", want)
+		}
+	}
+	rec := f.do(t, http.MethodGet, "/static/logo.svg", nil)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "image/svg+xml" || !strings.Contains(rec.Body.String(), "<svg") {
+		t.Errorf("logo: got %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
 func TestDrawerTabsAndMissingJob(t *testing.T) {
 	f := newFixture(t)
 	f.writeDoc(t, "docs/spec.md", "# Spec\n")

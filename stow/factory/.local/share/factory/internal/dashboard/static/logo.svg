@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Software Factory</title>
+  <!-- The board's pills, Discovery to Deploy, their color run down by their cards. -->
+  <rect width="32" height="32" rx="8" fill="#1d232a"/>
+  <rect x="4.5" y="5" width="5" height="13" rx="2.5" fill="#f43098"/>
+  <rect x="10.5" y="5" width="5" height="22" rx="2.5" fill="#00bafe"/>
+  <rect x="16.5" y="5" width="5" height="17" rx="2.5" fill="#00d390"/>
+  <rect x="22.5" y="5" width="5" height="9" rx="2.5" fill="#605dff"/>
+</svg>
