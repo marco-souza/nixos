@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -36,6 +37,7 @@ func (noSpawner) IsAlive(string, string) bool                    { return false 
 func (noSpawner) Kill(string, string)                            {}
 func (noSpawner) KillAgents(string)                              {}
 func (noSpawner) RespawnDriver(string, string, string) error     { return nil }
+func (noSpawner) Detach([]string, string, string) error          { return nil }
 
 type okRunner struct{}
 
@@ -371,7 +373,7 @@ func TestBoardChips(t *testing.T) {
 		t.Error("a done job shows chips")
 	}
 	f.save(t, func(j *job.Job) { j.Stage = job.StageDiscarded })
-	if got = f.do(t, http.MethodGet, "/board?discarded=1", nil).Body.String(); strings.Contains(got, ` verdicts"`) {
+	if got = f.do(t, http.MethodGet, "/board", nil).Body.String(); strings.Contains(got, ` verdicts"`) {
 		t.Error("a discarded job shows chips")
 	}
 }
@@ -402,42 +404,170 @@ func TestBoardLanes(t *testing.T) {
 	board := func(cookie string) string {
 		return f.do(t, http.MethodGet, "/board", func(r *http.Request) {
 			if cookie != "" {
-				r.Header.Set("Cookie", "lanes="+cookie)
+				r.Header.Set("Cookie", "lane="+cookie)
 			}
 		}).Body.String()
 	}
-	// The review waits on the human: the needs lane holds its ticket, the empty lanes are shut.
+	// The review waits on the human: the needs lane holds its ticket; every other lane is a shut pill.
 	keys, class, inner := lanesOf(t, board(""))
-	if want := []string{"needs", "discovery", "building", "validation", "deploy", "done"}; !slices.Equal(keys, want) {
+	// Discarded to the left of needs, the pipeline and done to its right.
+	if want := []string{"discarded", "needs", "discovery", "building", "validation", "deploy", "done"}; !slices.Equal(keys, want) {
 		t.Fatalf("lanes %v, want %v", keys, want)
 	}
+	pills := slices.DeleteFunc(slices.Clone(keys), func(k string) bool { return k == "needs" })
 	if shut(class["needs"]) || !strings.Contains(inner["needs"], `id="t-`+jobID+`"`) {
 		t.Errorf("needs lane: class %q, want it open with the ticket", class["needs"])
 	}
-	for _, k := range keys[1:] {
+	for _, k := range pills {
 		if !shut(class[k]) {
-			t.Errorf("empty lane %s is open", k)
+			t.Errorf("lane %s is open with no lane cookie", k)
 		}
 	}
-	// A running job: its lane opens, under a heading for its step.
+	// A running job sits in its shut lane, its step on the card's tab.
 	f.save(t, func(j *job.Job) { j.Stage, j.WaitingFor = job.StageReview, "" })
 	_, class, inner = lanesOf(t, board(""))
-	if !shut(class["needs"]) || shut(class["building"]) {
-		t.Errorf("needs %q, building %q: want needs shut, building open", class["needs"], class["building"])
+	if shut(class["needs"]) || !shut(class["building"]) {
+		t.Errorf("needs %q, building %q: want needs open, building shut", class["needs"], class["building"])
 	}
-	if !regexp.MustCompile(`class="lane-step"[^>]*>review\b[\s\S]*id="c-` + jobID + `"`).MatchString(inner["building"]) {
-		t.Errorf("building lane lacks the review step over the card:\n%s", inner["building"])
+	if !regexp.MustCompile(`id="c-`+jobID+`"[\s\S]*?class="fcard-step">review<`).MatchString(inner["building"]) || !strings.Contains(inner["building"], "Started") {
+		t.Errorf("building lane lacks the card with its step tab and start time:\n%s", inner["building"])
 	}
-	// The cookie wins: Building shut by hand still holds its card, Deploy opened by hand shows its empty line.
-	_, class, inner = lanesOf(t, board("-building.+deploy.junk.+"))
-	if !shut(class["building"]) || !strings.Contains(inner["building"], `id="c-`+jobID+`"`) {
-		t.Errorf("building shut by hand: class %q, card kept: %v", class["building"], strings.Contains(inner["building"], `id="c-`+jobID+`"`))
+	// A pill's color grows with its cards: one job in Building, none in Deploy.
+	if !strings.Contains(inner["building"], `data-lane="building" data-fill="1"`) || !strings.Contains(inner["deploy"], `data-lane="deploy" data-fill="0"`) {
+		t.Errorf("pills don't carry their fill:\n%s\n%s", inner["building"][:200], inner["deploy"][:200])
 	}
-	if shut(class["deploy"]) || !strings.Contains(inner["deploy"], "Nothing being shipped") {
-		t.Errorf("deploy opened by hand: class %q", class["deploy"])
+	// The lane cookie opens one lane, and only that one.
+	_, class, inner = lanesOf(t, board("building"))
+	for _, k := range pills {
+		if shut(class[k]) != (k != "building") {
+			t.Errorf("lane=building: %s is %q", k, class[k])
+		}
 	}
-	if !strings.Contains(inner["building"], `aria-expanded="false"`) || !strings.Contains(inner["deploy"], `aria-expanded="true"`) {
+	if !strings.Contains(inner["building"], `aria-expanded="true"`) || !strings.Contains(inner["deploy"], `aria-expanded="false"`) {
 		t.Error("the lane heads' aria-expanded don't follow the lanes")
+	}
+	_, class, inner = lanesOf(t, board("deploy"))
+	if shut(class["deploy"]) || !strings.Contains(inner["deploy"], "Nothing being shipped") {
+		t.Errorf("an open empty lane: class %q, want its empty line", class["deploy"])
+	}
+	// The needs lane is never shut and has no toggle; the new-job card tops it.
+	for _, cookie := range []string{"needs", "junk"} {
+		_, class, inner = lanesOf(t, board(cookie))
+		if shut(class["needs"]) || strings.Contains(inner["needs"], "data-lane-toggle") || !shut(class["building"]) {
+			t.Errorf("lane=%s: needs %q (toggle %v), building %q", cookie, class["needs"], strings.Contains(inner["needs"], "data-lane-toggle"), class["building"])
+		}
+	}
+	if card, ticket := strings.Index(inner["needs"], `data-dialog="new-dialog"`), strings.Index(inner["needs"], "Nothing needs you"); card < 0 || card > ticket {
+		t.Errorf("the new-job card is not on top of the needs lane:\n%s", inner["needs"])
+	}
+	if strings.Contains(inner["needs"], "<textarea") {
+		t.Error("the needs lane has a text box: it belongs in the new-job dialog")
+	}
+	// A discarded job is in the discarded lane, which opens like the others; done has no toggle for it.
+	f.save(t, func(j *job.Job) { j.Stage = job.StageDiscarded })
+	_, class, inner = lanesOf(t, board("discarded"))
+	if shut(class["discarded"]) || !shut(class["building"]) || !strings.Contains(inner["discarded"], `id="c-`+jobID+`"`) || !strings.Contains(inner["discarded"], `data-fill="1"`) {
+		t.Errorf("lane=discarded: class %q, building %q:\n%s", class["discarded"], class["building"], inner["discarded"])
+	}
+	if strings.Contains(inner["done"], `id="c-`+jobID+`"`) || strings.Contains(inner["done"], "Show discarded") {
+		t.Errorf("done lane still holds discarded work:\n%s", inner["done"])
+	}
+	if page := f.do(t, http.MethodGet, "/", nil).Body.String(); !regexp.MustCompile(`<dialog id="new-dialog"[\s\S]*hx-post="/jobs"[\s\S]*id="new-feature"`).MatchString(page) {
+		t.Error("the page has no new-job dialog posting to /jobs")
+	}
+}
+
+func TestFillOf(t *testing.T) {
+	for n, want := range map[int]int{0: 0, 1: 1, 7: 7, maxFill: maxFill, maxFill + 1: maxFill, 99: maxFill} {
+		if got := fillOf(n); got != want {
+			t.Errorf("fillOf(%d) = %d, want %d", n, got, want)
+		}
+	}
+}
+
+// spySpawner records what the page sent to the background.
+type spySpawner struct {
+	noSpawner
+	detached *[][]string
+}
+
+func (s spySpawner) Detach(argv []string, _, logFile string) error {
+	*s.detached = append(*s.detached, append(slices.Clone(argv), logFile))
+	return nil
+}
+
+func TestNewJob(t *testing.T) {
+	f := newFixture(t)
+	var detached [][]string
+	ex := okRunner{}
+	d := deps.Deps{
+		Exec: ex, Spawner: spySpawner{detached: &detached}, Now: f.clock.Now, Log: func(string) {}, Self: "/bin/factory",
+		Git: &git.Git{Exec: ex, Repo: f.repo}, GH: &git.GitHub{Exec: ex, Repo: f.repo},
+	}
+	f.handler = New(f.repo, port, d).Handler()
+	start := func(feature string) *httptest.ResponseRecorder {
+		return f.do(t, http.MethodPost, "/jobs", func(r *http.Request) {
+			r.Body = io.NopCloser(strings.NewReader(url.Values{"feature": {feature}}.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		})
+	}
+	needs := func(body string) string {
+		_, _, inner := lanesOf(t, body)
+		return inner["needs"]
+	}
+	if rec := start("  "); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "say what to build") {
+		t.Errorf("no feature: got %d %q", rec.Code, rec.Body.String())
+	}
+	// It runs `factory new` in the background and answers with the board, which shows it starting.
+	rec := start(" Add dark mode ")
+	if rec.Code != 200 || rec.Header().Get("HX-Retarget") != "#board" {
+		t.Fatalf("start: got %d, HX-Retarget %q: %s", rec.Code, rec.Header().Get("HX-Retarget"), rec.Body.String())
+	}
+	if len(detached) != 1 {
+		t.Fatalf("detached %v, want one call", detached)
+	}
+	argv, logFile := detached[0][:len(detached[0])-1], detached[0][len(detached[0])-1]
+	if want := []string{"/bin/factory", "new", "--repo", f.repo, "--", "Add dark mode"}; !slices.Equal(argv, want) {
+		t.Errorf("argv %q, want %q", argv, want)
+	}
+	if !strings.HasPrefix(logFile, filepath.Join(f.repo, ".factory", "new")+string(filepath.Separator)) {
+		t.Errorf("log %q is not under .factory/new", logFile)
+	}
+	if got := needs(rec.Body.String()); !strings.Contains(got, "Add dark mode") || !strings.Contains(got, "Starting") {
+		t.Errorf("no starting card:\n%s", got)
+	}
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Its progress is the last line of its log.
+	write(logFile, "✓ base main\n\x1b[32m✓\x1b[0m job dark-mode on feature/dark-mode\n")
+	if got := needs(f.do(t, http.MethodGet, "/board", nil).Body.String()); !strings.Contains(got, "✓ job dark-mode on feature/dark-mode") {
+		t.Errorf("no progress line:\n%s", got)
+	}
+	// Once its job is on the board, the starting card is gone.
+	j := job.New(job.NewArgs{ID: "dark-mode", Branch: "feature/dark-mode", Base: "main", Feature: "Add dark mode", Repo: f.repo, Slot: 2, Now: f.clock.Now()})
+	if err := job.Save(job.NewPaths(f.repo, "dark-mode").JobFile, &j, f.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got := needs(f.do(t, http.MethodGet, "/board", nil).Body.String()); strings.Contains(got, "Starting") || !strings.Contains(got, `id="t-dark-mode"`) {
+		t.Errorf("want the job's ticket, not the starting card:\n%s", got)
+	}
+	// A start that failed shows why until it is dismissed.
+	start("Break things")
+	write(detached[1][len(detached[1])-1], "✓ base main\nfactory: gh: not logged in\n")
+	got := needs(f.do(t, http.MethodGet, "/board", nil).Body.String())
+	m := regexp.MustCompile(`hx-post="(/starts/\d+/dismiss)"`).FindStringSubmatch(got)
+	if !strings.Contains(got, "Could not start") || !strings.Contains(got, "gh: not logged in") || m == nil {
+		t.Fatalf("no failed card with a dismiss button:\n%s", got)
+	}
+	if rec := f.do(t, http.MethodPost, m[1], nil); rec.Code != 200 || strings.Contains(needs(rec.Body.String()), "Break things") {
+		t.Errorf("dismiss: got %d, card still there: %v", rec.Code, strings.Contains(rec.Body.String(), "Break things"))
 	}
 }
 
@@ -513,8 +643,8 @@ func TestPollSig(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `data-stage="build"`) {
 		t.Errorf("old sig: got %d, want 200 with the new stage", rec.Code)
 	}
-	// The toggle sends no sig, so it always gets the fragment.
-	if rec = f.do(t, http.MethodGet, "/board?discarded=1", nil); rec.Code != 200 {
+	// No sig always gets the fragment.
+	if rec = f.do(t, http.MethodGet, "/board", nil); rec.Code != 200 {
 		t.Errorf("no sig: got %d", rec.Code)
 	}
 

@@ -24,111 +24,314 @@
   outline: 2px solid var(--color-info);
   outline-offset: 3px;
 }
-.card-final {
-  box-shadow: none;
-}
-.ticket.k-grill { border-color: var(--color-secondary); }
-.ticket.k-review { border-color: var(--color-success); }
-.ticket.k-env { border-color: var(--color-warning); }
-.ticket.k-failure { border-color: var(--color-error); }
 
-/* The lanes: a row from md up, a stack below. A shut lane keeps only its head,
-   a strip with its name down the side; its cards stay in the page, hidden. */
-.lanes {
+/* ==== The header: the project between two rules, the counts in a pill ==== */
+.topbar {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 14px 24px 6px;
+}
+.brand {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  opacity: 0.65;
+}
+.topbar-row {
   display: flex;
-  flex-direction: column;
-  gap: 12px;
+  align-items: center;
+  gap: 16px;
+}
+.topbar-title {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.topbar-title::before,
+.topbar-title::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in oklab, var(--color-base-content) 15%, transparent);
+}
+.topbar-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 30%, transparent);
+  border-radius: 999px;
+  font-weight: 700;
+  cursor: pointer;
+}
+span.topbar-btn {
+  cursor: default;
+}
+.topbar-btn:hover {
+  background: color-mix(in oklab, var(--color-base-content) 8%, transparent);
+}
+.counts {
+  width: fit-content;
+  margin: 8px auto 0;
+  padding: 6px 20px;
+  border: 1px solid color-mix(in oklab, var(--color-base-content) 30%, transparent);
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+/* ==== The board: Needs you in the middle, the other lanes to its right ====
+   Each lane has a color. An open lane is a column under a centered title; a
+   shut one is a pill with its count and name down the side. Only one lane
+   besides Needs you is open at a time. */
+.lanes {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  align-items: stretch;
+  min-height: calc(100vh - 180px);
+  margin-top: 18px;
+}
+/* No min-width: 0 here: a wide right side must push Needs you left, not spill off the page. */
+.lanes-side {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+.lanes-left {
+  justify-content: flex-end;
 }
 .lane {
+  --lane: color-mix(in oklab, var(--color-base-content) 45%, transparent);
   display: flex;
+  flex: none;
   flex-direction: column;
-  min-width: 0;
-  border-radius: var(--radius-box);
-  background: color-mix(in oklab, var(--color-base-100) 45%, transparent);
+  width: 440px;
 }
+.lane-needs { --lane: var(--color-warning); }
+.lane-discovery { --lane: var(--color-secondary); }
+.lane-building { --lane: var(--color-info); }
+.lane-validation { --lane: var(--color-success); }
+.lane-deploy { --lane: var(--color-primary); }
+/* Discarded and Done keep the lane's default gray. */
 .lane-head {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
-  width: 100%;
-  padding: 9px 12px;
-  border-top: 3px solid color-mix(in oklab, var(--color-base-content) 40%, transparent);
-  border-radius: var(--radius-box) var(--radius-box) 0 0;
-  text-align: left;
+  height: 40px;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+button.lane-head {
+  border-radius: 999px;
   cursor: pointer;
 }
-.lane-head:hover {
+button.lane-head:focus-visible {
+  outline: 2px solid var(--color-info);
+  outline-offset: 2px;
+}
+.lane:not(.shut) .lane-count {
+  display: none;
+}
+.lane:not(.shut) button.lane-head::after {
+  content: "–";
+  opacity: 0.5;
+}
+.lane:not(.shut) button.lane-head:hover {
   background: color-mix(in oklab, var(--color-base-content) 6%, transparent);
 }
-.lane-head:focus-visible {
-  outline: 2px solid var(--color-info);
-  outline-offset: -2px;
-}
-.lane-head::after {
-  content: "▾";
-  margin-left: auto;
-  font-size: 11px;
-  opacity: 0.5;
-  transition: rotate 0.15s;
-}
-.lane-head[aria-expanded="false"]::after {
-  rotate: -90deg;
-}
-.lane-needs .lane-head { border-color: var(--color-warning); }
-.lane-discovery .lane-head { border-color: var(--color-secondary); }
-.lane-building .lane-head { border-color: var(--color-info); }
-.lane-validation .lane-head { border-color: var(--color-success); }
-.lane-deploy .lane-head { border-color: var(--color-primary); }
 .lane-body {
   display: grid;
+  /* minmax(0, …): a one-line stamp must cut off, not widen the card past its lane. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 12px;
-  padding: 4px 10px 12px;
+  gap: 16px;
+  padding: 8px 16px 24px;
+}
+.lane.shut {
+  width: 40px;
 }
 .lane.shut .lane-body {
   display: none;
 }
-.lane-step {
-  margin-top: 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
+.lane.shut .lane-head {
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 4px;
+  height: auto;
+  padding: 0;
+  border-radius: 20px;
+  /* The color runs down 24px per card (data-fill, from the server) past the count, then fades. */
+  --len: calc(40px + var(--fill) * 24px);
+  --tint: color-mix(in oklab, var(--lane) 50%, transparent);
+  background: linear-gradient(to bottom, var(--tint) 0, var(--tint) var(--len), transparent calc(var(--len) + 80px));
+}
+.lane.shut .lane-head:hover {
+  --tint: color-mix(in oklab, var(--lane) 75%, transparent);
+}
+/* data-fill is a lane's cards, up to maxFill (view.go): the CSP allows no inline style. */
+.lane { --fill: 0; }
+[data-fill="1"] { --fill: 1; }
+[data-fill="2"] { --fill: 2; }
+[data-fill="3"] { --fill: 3; }
+[data-fill="4"] { --fill: 4; }
+[data-fill="5"] { --fill: 5; }
+[data-fill="6"] { --fill: 6; }
+[data-fill="7"] { --fill: 7; }
+[data-fill="8"] { --fill: 8; }
+[data-fill="9"] { --fill: 9; }
+[data-fill="10"] { --fill: 10; }
+[data-fill="11"] { --fill: 11; }
+[data-fill="12"] { --fill: 12; }
+[data-fill="13"] { --fill: 13; }
+[data-fill="14"] { --fill: 14; }
+[data-fill="15"] { --fill: 15; }
+[data-fill="16"] { --fill: 16; }
+[data-fill="17"] { --fill: 17; }
+[data-fill="18"] { --fill: 18; }
+[data-fill="19"] { --fill: 19; }
+[data-fill="20"] { --fill: 20; }
+.lane.shut .lane-count {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--lane) 35%, var(--color-base-200));
+}
+.lane.shut .lane-name {
+  writing-mode: vertical-rl;
+  font-size: 13px;
+}
+/* The pill's line runs on down the board. */
+.lane.shut .lane-head::after {
+  content: "";
+  flex: 1;
+  width: 1px;
+  margin-top: 8px;
+  background: color-mix(in oklab, var(--lane) 30%, transparent);
+}
+.blank-slate {
+  justify-self: center;
+  margin: 16px 0;
+  padding: 16px 24px;
+  border: 2px dashed color-mix(in oklab, var(--color-base-content) 18%, transparent);
+  border-radius: 6px;
+  rotate: -3deg;
+  font-weight: 500;
+  opacity: 0.7;
+}
+
+/* ==== Cards: a tab with the id and step, a bold title, a meta line ==== */
+.fcard {
+  --tab: var(--lane);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 3px;
+  background: color-mix(in oklab, var(--tab) 5%, var(--color-base-100));
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-base-content) 14%, transparent);
+}
+[data-card]:hover {
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--tab) 60%, transparent);
+}
+.ticket.k-grill { --tab: var(--color-secondary); }
+.ticket.k-review { --tab: var(--color-success); }
+.ticket.k-env,
+.ticket.k-escalation { --tab: var(--color-warning); }
+.ticket.k-failure { --tab: var(--color-error); }
+.fcard-final {
+  opacity: 0.8;
+}
+.fcard-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: -12px -12px 0;
+}
+.fcard-tab {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  padding: 4px 9px 4px 12px;
+  border-radius: 3px 0 3px 0;
+  background: var(--tab);
+  color: var(--color-base-100);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+}
+.fcard-id {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fcard-id + .fcard-step {
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid color-mix(in oklab, var(--color-base-100) 35%, transparent);
+}
+.fcard-step {
+  flex: none;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
-  opacity: 0.55;
 }
-.lane-step span {
-  margin-left: 4px;
-  font-weight: 400;
+.fcard-corner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  margin-left: auto;
+  padding: 4px 12px 0 0;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.75;
 }
-@media (min-width: 768px) {
-  .lanes {
-    flex-direction: row;
-    align-items: stretch;
-  }
-  .lane {
-    flex: 1 1 0;
-    min-width: 220px;
-  }
-  .lane-needs {
-    flex-grow: 1.4;
-    min-width: 320px;
-  }
-  .lane.shut {
-    flex: 0 0 44px;
-    min-width: 0;
-  }
-  .lane.shut .lane-head {
-    flex: 1;
-    flex-direction: column;
-    padding: 12px 0;
-    border-radius: var(--radius-box);
-  }
-  .lane.shut .lane-name {
-    writing-mode: vertical-rl;
-  }
-  .lane.shut .lane-head::after {
-    display: none;
-  }
+.fcard-title {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.fcard-note {
+  font-size: 13px;
+  opacity: 0.7;
+  overflow-wrap: anywhere;
+}
+.fcard-meta {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  color: color-mix(in oklab, var(--color-info) 80%, var(--color-base-content));
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.fcard-meta > * + * {
+  margin-left: 7px;
+  padding-left: 7px;
+  border-left: 1px solid color-mix(in oklab, var(--color-base-content) 20%, transparent);
+}
+.fcard-meta a:hover {
+  text-decoration: underline;
 }
 
 /* A card's last move; yours stand out from the factory's. */
@@ -143,6 +346,137 @@
   color: var(--color-accent);
   opacity: 0.9;
 }
+
+/* ==== The card atop Needs you: New job, and the desktop notifications ==== */
+.tools {
+  --tab: var(--color-info);
+  align-items: center;
+  gap: 6px;
+  padding: 14px 16px;
+  text-align: center;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-info) 45%, transparent);
+}
+.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: var(--color-info);
+  color: var(--color-info-content);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pill-btn:hover {
+  filter: brightness(1.1);
+}
+.pill-btn kbd {
+  padding: 0 4px;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 15px;
+}
+.tools-rule {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.tools-rule::before,
+.tools-rule::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in oklab, var(--color-base-content) 15%, transparent);
+}
+.link-btn {
+  color: var(--color-info);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+}
+/* The page's root carries the permission (app.js), so a poll swap keeps the line. */
+.notify-on,
+.notify-off,
+.notify-ask {
+  display: none;
+  font-size: 12.5px;
+}
+.notify-on,
+.notify-off {
+  opacity: 0.7;
+}
+[data-notify="granted"] .notify-on,
+[data-notify="denied"] .notify-off,
+[data-notify="default"] .notify-ask {
+  display: block;
+}
+.feedback summary {
+  list-style: none;
+  width: fit-content;
+}
+.feedback summary::-webkit-details-marker {
+  display: none;
+}
+.start {
+  --tab: color-mix(in oklab, var(--color-base-content) 45%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-base-content) 25%, transparent);
+}
+.start-failed {
+  --tab: var(--color-error);
+}
+
+/* A phone: the lanes stack, a shut lane is a row. */
+@media (max-width: 767px) {
+  .lanes {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  /* Discarded goes last, under the pipeline and done. */
+  .lanes-left {
+    order: 1;
+  }
+  .lanes-side {
+    flex-direction: column;
+  }
+  .lane,
+  .lane.shut {
+    width: auto;
+  }
+  .lane.shut .lane-head {
+    flex-direction: row;
+    gap: 10px;
+    height: 40px;
+    padding-right: 16px;
+    --len: calc(40px + var(--fill) * 12px);
+    background: linear-gradient(to right, var(--tint) 0, var(--tint) var(--len), transparent calc(var(--len) + 60px));
+  }
+  .lane.shut .lane-name {
+    writing-mode: horizontal-tb;
+  }
+  .lane.shut .lane-head::after {
+    display: none;
+  }
+  .lane-body {
+    padding: 8px 0 16px;
+  }
+  .topbar-title {
+    font-size: 22px;
+  }
+}
+
 
 /* The drawer slides in from the right over a scrim. */
 .overlay {

@@ -32,6 +32,10 @@ type Spawner interface {
 	// RespawnDriver starts the job's driver in the background, replacing a
 	// running one. It errors when it can't start.
 	RespawnDriver(jobID, cwd, driverCmd string) error
+	// Detach starts argv in cwd in the background, with its output in
+	// logFile; it outlives this process. For `factory new` from the
+	// dashboard, before there is a job. It errors when it can't start.
+	Detach(argv []string, cwd, logFile string) error
 }
 
 // Shq single-quotes s for bash.
@@ -95,6 +99,9 @@ func (InlineSpawner) KillAgents(string) {}
 
 // RespawnDriver implements Spawner.
 func (InlineSpawner) RespawnDriver(string, string, string) error { return nil }
+
+// Detach implements Spawner.
+func (InlineSpawner) Detach([]string, string, string) error { return nil }
 
 // WaitOptions control WaitForFile.
 type WaitOptions struct {

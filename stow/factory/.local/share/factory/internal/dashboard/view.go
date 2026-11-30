@@ -47,21 +47,23 @@ const (
 )
 
 const (
-	needsLane = "Needs you"
-	doneLane  = "Done"
+	discardedLane = "Discarded"
+	needsLane     = "Needs you"
+	doneLane      = "Done"
 )
 
 var (
-	// laneNames are the board's lanes, in order: the human's, the pipeline's
-	// groups, then the finished jobs.
-	laneNames = slices.Concat([]string{needsLane}, ui.Groups, []string{doneLane})
+	// laneNames are the board's lanes, in order: the discarded jobs, left of
+	// the human's; then the pipeline's groups and the finished jobs.
+	laneNames = slices.Concat([]string{discardedLane, needsLane}, ui.Groups, []string{doneLane})
 	emptyLane = map[string]string{
-		needsLane:    "Nothing needs you. The factory is on it.",
-		"Discovery":  "Nothing being explored",
-		"Building":   "Nothing being built",
-		"Validation": "Nothing in validation",
-		"Deploy":     "Nothing being shipped",
-		doneLane:     "Nothing finished yet",
+		discardedLane: "Nothing discarded",
+		needsLane:     "Nothing needs you. The factory is on it.",
+		"Discovery":   "Nothing being explored",
+		"Building":    "Nothing being built",
+		"Validation":  "Nothing in validation",
+		"Deploy":      "Nothing being shipped",
+		doneLane:      "Nothing finished yet",
 	}
 )
 
@@ -73,11 +75,14 @@ type jobView struct {
 	Branch  string
 	// Step is the current step, `review (3/5)`; Group its column.
 	Step, Group string
-	Ago         string
-	Badges      []string
-	PR, QAURL   string
-	PRNumber    string
-	Running     []string
+	// Tab is the card's tab beside its id: the step, or what a ticket needs.
+	Tab string
+	// Ago is the time since the last update, Started since the job began.
+	Ago, Started string
+	Badges       []string
+	PR, QAURL    string
+	PRNumber     string
+	Running      []string
 	// Stamp is a card's last move; nil on tickets.
 	Stamp *stamp
 	// Note is the one line a finished job shows.
@@ -192,51 +197,48 @@ type hintPart struct {
 
 func (v jobView) Has(action string) bool { return slices.Contains(v.Actions, action) }
 
-// lane is a column of the board. A shut lane shows only its head; its cards
-// stay in the page, hidden, so a click opens it at once.
+// lane is a column of the board. A shut lane is a pill with its count and
+// name; its cards stay in the page, hidden, so a click opens it at once.
 type lane struct {
 	Key, Name, Empty string
 	Count            int
-	Shut             bool
-	Sections         []section
-	// Discarded are the discarded jobs of the Done lane.
-	Discarded []jobView
+	// Fill is how far down the pill its color runs: its cards, up to maxFill.
+	Fill int
+	Shut bool
+	// Fixed is the needs lane, in the middle: always open, no toggle, the
+	// new-job card on top.
+	Fixed bool
+	// Left is the discarded lane, which sits left of needs.
+	Left bool
+	Jobs []jobView
 }
 
-// section is a lane's jobs at one step. Label is "" in a lane without
-// steps: the needs and done lanes.
-type section struct {
-	Label string
-	Jobs  []jobView
-}
+// maxFill is the most cards a pill's color grows for; app.css has a step for
+// each fill up to it.
+const maxFill = 20
 
-// laneKey is the lane's id in the page and the lanes cookie: its first word,
+func fillOf(cards int) int { return min(cards, maxFill) }
+
+// laneKey is the lane's id in the page and the lane cookie: its first word,
 // lowercase.
 func laneKey(name string) string { return strings.ToLower(strings.Fields(name)[0]) }
 
-// laneMarks are the lanes the reader opened (true) or shut (false) by hand,
-// from the lanes cookie: `+deploy.-building`. A lane with no mark is shut
-// when it is empty.
-func laneMarks(r *http.Request) map[string]bool {
-	marks := map[string]bool{}
-	c, err := r.Cookie("lanes")
+// openLane is the one lane the reader opened besides needs, from the lane
+// cookie; "" when none is.
+func openLane(r *http.Request) string {
+	c, err := r.Cookie("lane")
 	if err != nil {
-		return marks
+		return ""
 	}
-	for _, m := range strings.Split(c.Value, ".") {
-		if len(m) > 1 && (m[0] == '+' || m[0] == '-') {
-			marks[m[1:]] = m[0] == '+'
-		}
-	}
-	return marks
+	return c.Value
 }
 
 // boardView is the /board fragment.
 type boardView struct {
 	Project              string
 	Lanes                []lane
+	Starts               []startView
 	Needs, Running, Done int
-	ShowDiscarded        bool
 	Empty                bool
 	// OOB asks htmx to swap the header counts and the title along. It and
 	// Sig stay out of the hash, so a full render and a poll agree.
@@ -255,20 +257,22 @@ func sigOf(v any) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// stepCard is a running job's card with its step, for its lane's sections.
+// stepCard is a running job's card with its step's place, for ordering.
 type stepCard struct {
-	view  jobView
-	label string
-	rank  int
+	view jobView
+	rank int
 }
 
-func (s *Server) buildBoard(showDiscarded bool, marks map[string]bool) boardView {
+// buildBoard is the board with the open lane, as openLane reads it, open.
+func (s *Server) buildBoard(open string) boardView {
 	jobs := job.List(s.repo)
-	b := boardView{Project: s.project, ShowDiscarded: showDiscarded, Empty: len(jobs) == 0}
+	b := boardView{Project: s.project, Empty: len(jobs) == 0}
 	var waiting []job.Job
 	var done, discarded []jobView
 	running := map[string][]stepCard{}
+	ids := map[string]bool{}
 	for _, j := range jobs {
+		ids[j.ID] = true
 		switch {
 		case ui.NeedsYou(j):
 			waiting = append(waiting, j)
@@ -277,9 +281,9 @@ func (s *Server) buildBoard(showDiscarded bool, marks map[string]bool) boardView
 		case j.Stage == job.StageDone:
 			done = append(done, s.laneCard(j))
 		default:
-			c := stepCard{view: s.laneCard(j), label: string(j.Stage), rank: ui.Rank(j.Stage)}
+			c := stepCard{view: s.laneCard(j), rank: ui.Rank(j.Stage)}
 			if st, ok := ui.CurrentStep(j); ok {
-				c.label, c.rank = st.Label, ui.Rank(st.Stage)
+				c.rank = ui.Rank(st.Stage)
 			}
 			group := ui.GroupOf(j)
 			if !slices.Contains(ui.Groups, group) {
@@ -294,49 +298,90 @@ func (s *Server) buildBoard(showDiscarded bool, marks map[string]bool) boardView
 		l := lane{Key: laneKey(name), Name: name, Empty: emptyLane[name]}
 		switch name {
 		case needsLane:
-			var tickets []jobView
 			for _, j := range waiting {
-				tickets = append(tickets, s.cardView(j))
+				l.Jobs = append(l.Jobs, s.cardView(j))
 			}
-			l.Sections = flat(tickets)
+		case discardedLane:
+			l.Jobs, l.Left = discarded, true
 		case doneLane:
-			l.Sections, l.Discarded = flat(done), discarded
+			l.Jobs = done
 		default:
-			l.Sections = sections(running[name])
+			l.Jobs = byStep(running[name])
 		}
-		for _, sec := range l.Sections {
-			l.Count += len(sec.Jobs)
-		}
-		if open, marked := marks[l.Key]; marked {
-			l.Shut = !open
-		} else {
-			l.Shut = l.Count == 0
-		}
+		l.Count = len(l.Jobs)
+		l.Fill = fillOf(l.Count)
+		// What needs you never hides; of the others, one at a time is open.
+		l.Fixed = name == needsLane
+		l.Shut = !l.Fixed && l.Key != open
 		b.Lanes = append(b.Lanes, l)
 	}
+	b.Starts = s.startsView(ids)
 	b.Needs, b.Running, b.Done = len(waiting), len(jobs)-len(waiting)-len(done)-len(discarded), len(done)
 	b.Sig = sigOf(b)
 	return b
 }
 
-// flat is one unlabeled section of jobs; none when there are no jobs.
-func flat(jobs []jobView) []section {
-	if len(jobs) == 0 {
-		return nil
-	}
-	return []section{{Jobs: jobs}}
+// start is a `factory new` the page started, with its output in Log.
+type start struct {
+	ID           int
+	Feature, Log string
 }
 
-// sections groups a lane's cards by step, in pipeline order.
-func sections(cards []stepCard) []section {
-	slices.SortStableFunc(cards, func(a, b stepCard) int { return cmp.Compare(a.rank, b.rank) })
-	var out []section
-	for i, c := range cards {
-		if i == 0 || c.rank != cards[i-1].rank {
-			out = append(out, section{Label: c.label})
+// startView is a start as the needs lane shows it: the last line of its log,
+// or why it failed.
+type startView struct {
+	ID                             int
+	Feature, Progress, Failed, Log string
+}
+
+var (
+	ansiCode = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	// madeJob is the line `factory new` logs once it has the job's id.
+	madeJob = regexp.MustCompile(`^✓ job (\S+) on `)
+)
+
+// startsView is the starts still to show. A start whose job is among ids is
+// done: it is forgotten, and the job's own ticket shows instead.
+func (s *Server) startsView(ids map[string]bool) []startView {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []startView
+	kept := s.starts[:0]
+	for _, st := range s.starts {
+		v := startView{ID: st.ID, Feature: st.Feature, Log: st.Log}
+		if rel, err := filepath.Rel(s.repo, st.Log); err == nil {
+			v.Log = rel
 		}
-		last := &out[len(out)-1]
-		last.Jobs = append(last.Jobs, c.view)
+		data, _ := os.ReadFile(st.Log) // not there yet: nothing logged
+		made := false
+		for _, l := range strings.Split(ansiCode.ReplaceAllString(string(data), ""), "\n") {
+			if l = strings.TrimSpace(l); l == "" {
+				continue
+			}
+			if m := madeJob.FindStringSubmatch(l); m != nil && ids[m[1]] {
+				made = true
+			}
+			if why, ok := strings.CutPrefix(l, "factory: "); ok {
+				v.Failed = why
+			}
+			v.Progress = l
+		}
+		if made {
+			continue
+		}
+		kept = append(kept, st)
+		out = append(out, v)
+	}
+	s.starts = kept
+	return out
+}
+
+// byStep is a lane's cards in pipeline order, the furthest along last.
+func byStep(cards []stepCard) []jobView {
+	slices.SortStableFunc(cards, func(a, b stepCard) int { return cmp.Compare(a.rank, b.rank) })
+	out := make([]jobView, len(cards))
+	for i, c := range cards {
+		out[i] = c.view
 	}
 	return out
 }
@@ -421,7 +466,7 @@ func waitedSince(j job.Job) time.Time {
 func (s *Server) cardView(j job.Job) jobView {
 	v := s.view(j)
 	now := s.deps.Now()
-	v.Ago = ui.Ago(j.UpdatedAt, now)
+	v.Ago, v.Started = ui.Ago(j.UpdatedAt, now), ui.Ago(j.CreatedAt, now)
 	if v.Needs {
 		v.Waited = ui.Ago(waitedSince(j), now)
 		v.WaitedAt = waitedSince(j).Local().Format("2006-01-02 15:04:05")
@@ -435,7 +480,10 @@ func (s *Server) view(j job.Job) jobView {
 		ID: j.ID, Feature: j.Feature, Stage: string(j.Stage), Branch: j.Branch,
 		Step: ui.StepLabel(j), Group: ui.GroupOf(j),
 		PR: safeURL(j.PR), QAURL: safeURL(j.QAURL), PRNumber: ui.PRNumber(j.PR),
-		Running: j.Running,
+		Running: j.Running, Tab: ui.StageLabel(j.Stage),
+	}
+	if st, ok := ui.CurrentStep(j); ok {
+		v.Tab = st.Label
 	}
 	if j.Cycle > 1 {
 		v.Badges = append(v.Badges, fmt.Sprintf("cycle %d", j.Cycle))
@@ -456,7 +504,8 @@ func (s *Server) view(j job.Job) jobView {
 			v.Note = "PR ready for review"
 		}
 	case job.StageDiscarded:
-		v.Final, v.Discarded, v.Note = true, true, "Discarded"
+		// No note: the tab and the stamp say it.
+		v.Final, v.Discarded = true, true
 	}
 	if !v.Final {
 		v.Chips = chipsOf(j)
@@ -467,12 +516,20 @@ func (s *Server) view(j job.Job) jobView {
 	return v
 }
 
-var seeSuffix = regexp.MustCompile(`; see .*$`)
+var (
+	seeSuffix = regexp.MustCompile(`; see .*$`)
+	// kindTabs are a ticket's tab: what it needs from you.
+	kindTabs = map[string]string{
+		kindGrill: "questions", kindReview: "your review", kindEnv: "QA env",
+		kindEscalation: "decide", kindFailure: "failed",
+	}
+)
 
 // ticket fills what only a waiting job has.
 func (s *Server) ticket(v *jobView, j job.Job) {
 	v.Needs = true
-	what := ui.WhatFor(j)
+	// The card links the PR: its title needs no URL.
+	what := strings.TrimSuffix(ui.WhatFor(j), ": "+j.PR)
 	v.Title = what
 	if loc := seeSuffix.FindStringIndex(what); loc != nil {
 		v.Title, v.See = what[:loc[0]], what[loc[0]+2:]
@@ -507,6 +564,7 @@ func (s *Server) ticket(v *jobView, j job.Job) {
 		_, tail, _ := strings.Cut(j.Reason, "\n")
 		v.Detail = strings.TrimSpace(tail)
 	}
+	v.Tab = kindTabs[v.Kind]
 	if v.Has(actWhy) {
 		file := j.QuestionsFile
 		if file == "" {
@@ -623,8 +681,15 @@ type actions struct {
 	Prefix string
 }
 
+// laneArgs is a lane and the board it is on, for the lane template.
+type laneArgs struct {
+	Lane  lane
+	Board boardView
+}
+
 var funcs = template.FuncMap{
 	"queryEscape": url.QueryEscape,
 	"pathEscape":  url.PathEscape,
 	"actions":     func(j jobView, prefix string) actions { return actions{j, prefix} },
+	"withBoard":   func(l lane, b boardView) laneArgs { return laneArgs{l, b} },
 }

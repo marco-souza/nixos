@@ -30,15 +30,25 @@ func (s ProcessSpawner) paths(jobID string) job.Paths { return job.NewPaths(s.Re
 
 func (s ProcessSpawner) launch(jobID, name string, argv []string, cwd, logFile string) error {
 	p := s.paths(jobID)
-	if err := os.MkdirAll(filepath.Dir(logFile), 0o750); err != nil {
-		return err
-	}
 	if err := os.MkdirAll(p.RunDir, 0o750); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	pid, err := detach(name, argv, cwd, logFile)
 	if err != nil {
 		return err
+	}
+	return os.WriteFile(pidFile(p.RunDir, name), []byte(strconv.Itoa(pid)), 0o600)
+}
+
+// detach starts argv in the background with its output appended to logFile,
+// and returns its pid.
+func detach(name string, argv []string, cwd, logFile string) (int, error) {
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o750); err != nil {
+		return 0, err
+	}
+	f, err := os.OpenFile(logFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
 	}
 	defer func() { _ = f.Close() }()
 	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
@@ -50,11 +60,17 @@ func (s ProcessSpawner) launch(jobID, name string, argv []string, cwd, logFile s
 	// closed terminal doesn't.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", name, err)
+		return 0, fmt.Errorf("start %s: %w", name, err)
 	}
 	// Reap the child as soon as it exits, so it never lingers as a zombie.
 	go func() { _ = cmd.Wait() }()
-	return os.WriteFile(pidFile(p.RunDir, name), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	return cmd.Process.Pid, nil
+}
+
+// Detach implements Spawner.
+func (ProcessSpawner) Detach(argv []string, cwd, logFile string) error {
+	_, err := detach(filepath.Base(argv[0]), argv, cwd, logFile)
+	return err
 }
 
 // pid is the live pid of process name, or 0.

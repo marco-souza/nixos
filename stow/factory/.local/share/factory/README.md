@@ -243,7 +243,11 @@ everything else is under `internal/`.
   Every focusable control in a polled region has an id unique in the page,
   so htmx restores focus after a swap. A poll list swaps its children, never
   its scroller. Small labels such as verdict chips are daisyUI badges.
-  The board is lanes (needs you, the pipeline groups, done). An empty lane
-  is shut unless the reader opened it; the reader's opens and shuts live in
-  the `lanes` cookie (`+deploy.-building`), which the server reads, so a poll
-  renders them. A card's stamp is the last stage line of its `activity.log`.
+  The board is laid out like Fizzy: Needs you in the middle, never shut,
+  Discarded to its left like Fizzy's Not Now, and the pipeline lanes and Done
+  to its right, all pills, one open at a time.
+  The open one is the `lane` cookie, which the server reads, so a poll
+  renders it. The new-job card tops Needs you and opens a dialog that starts
+  `factory new` through `Spawner.Detach`, with its output in `.factory/new/`,
+  shown as a starting card until its job is on the board. A card's stamp is
+  the last stage line of its `activity.log`.

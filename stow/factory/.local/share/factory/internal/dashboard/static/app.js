@@ -62,21 +62,19 @@ function setDrawer(open) {
 }
 let opener = { id: '', job: '' }
 
-// ==== Lanes: a head click shows or hides its lane; the lanes cookie keeps it ====
-
-// The marks the server reads: `+deploy.-building` opens Deploy and shuts Building.
-function laneMarks() {
-  const raw = /(?:^|; )lanes=([^;]*)/.exec(document.cookie)?.[1] ?? ''
-  return new Map(raw.split('.').filter((m) => /^[+-][a-z]+$/.test(m)).map((m) => [m.slice(1), m[0]]))
-}
+// ==== Lanes: one lane at a time opens beside Needs you; the lane cookie keeps it ====
 
 function toggleLane(head) {
   const lane = head.closest('[data-lane]')
-  const shut = lane.classList.toggle('shut')
-  head.setAttribute('aria-expanded', String(!shut))
-  const marks = laneMarks()
-  marks.set(lane.dataset.lane, shut ? '-' : '+')
-  document.cookie = `lanes=${[...marks].map(([k, v]) => v + k).join('.')}; path=/; max-age=31536000; samesite=strict`
+  const opening = lane.classList.contains('shut')
+  for (const h of document.querySelectorAll('#board [data-lane-toggle]')) {
+    const l = h.closest('[data-lane]')
+    const open = opening && l === lane
+    l.classList.toggle('shut', !open)
+    h.setAttribute('aria-expanded', String(open))
+  }
+  const value = opening ? lane.dataset.lane : ''
+  document.cookie = `lane=${value}; path=/; max-age=${opening ? 31536000 : 0}; samesite=strict`
 }
 
 // ==== Moves: a card that changed lanes slides over from where it was ====
@@ -125,7 +123,7 @@ function scan() {
     const stage = el.dataset.stage
     const needs = el.dataset.needs === '1'
     const was = seen.get(id)
-    // Discarded jobs come and go with the toggle: they are not news.
+    // A job first seen discarded is old news.
     if (scanned && !was) {
       if (stage !== 'discarded') toast(`New job ${id}`, el.getAttribute('aria-label') ?? '', '', id)
     } else if (scanned && was !== stage) {
@@ -149,8 +147,9 @@ function notify(id, text) {
   }
 }
 
+// The page's root says what the new-job card's notifications line shows, so a poll swap keeps it.
 function syncNotifyButton() {
-  $('notify-btn').hidden = !('Notification' in window) || Notification.permission !== 'default'
+  document.documentElement.dataset.notify = 'Notification' in window ? Notification.permission : 'none'
 }
 
 function applyMod(root) {
@@ -162,6 +161,7 @@ htmx.on('htmx:afterRequest', (e) => {
   const ok = e.detail.successful
   $('sync-dot').className = `status ${ok ? 'status-success' : 'status-error'}`
   $('sync-text').textContent = ok ? 'Live' : 'Reconnecting…'
+  $('sync').title = ok ? 'Live: the board updates every 2 s' : 'Reconnecting…'
   $('sync').classList.toggle('text-error', !ok)
 })
 
@@ -200,6 +200,11 @@ htmx.on('htmx:beforeSwap', (e) => {
   }
   // A sent note is gone from the box, which hx-preserve keeps across the swap.
   if (/\/feedback$/.test(path) && d.xhr.status === 200) d.requestConfig.elt.querySelector('textarea').value = ''
+  // A started job closes its dialog, empty for the next one.
+  if (path === '/jobs' && d.xhr.status === 200) {
+    $('new-feature').value = ''
+    $('new-dialog').close()
+  }
   // Logs follow the end unless the reader scrolled up; a new pick starts at the end.
   const view = d.target.closest?.('#view') ?? (d.target.id === 'view' ? d.target : null)
   if (view?.dataset.tab === 'logs') follow = d.target.id === 'view' || view.scrollHeight - view.scrollTop - view.clientHeight < 40
@@ -250,6 +255,7 @@ htmx.on('htmx:afterSettle', (e) => {
 
 document.addEventListener('click', (e) => {
   if (e.target.closest('[data-close]')) return setDrawer(false)
+  if (e.target.closest('[data-close-dialog]')) return e.target.closest('dialog').close()
   const head = e.target.closest('[data-lane-toggle]')
   if (head) return toggleLane(head)
   const dlg = e.target.closest('[data-dialog]')
@@ -263,7 +269,9 @@ document.addEventListener('click', (e) => {
   const card = e.target.closest('[data-card]')
   if (card && !e.target.closest('button, a, textarea, input, label, summary, details') && !String(getSelection())) openJob(card.dataset.open)
 })
-$('notify-btn').addEventListener('click', async () => {
+// The button sits in the polled board, so its listener is the document's.
+document.addEventListener('click', async (e) => {
+  if (!e.target.closest('#notify-btn')) return
   await Notification.requestPermission()
   syncNotifyButton()
 })
@@ -319,10 +327,14 @@ document.addEventListener('keydown', (e) => {
     case 'f': {
       if (!id) return
       const box = $(`t-fb-${id}`)
+      box?.closest('details')?.setAttribute('open', '')
       if (box) box.focus()
       else toast('No feedback to send here', `${id} isn't waiting for your review`)
       break
     }
+    case 'n':
+      $('new-dialog').showModal()
+      break
     case '?':
       $('help').showModal()
       break

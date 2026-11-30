@@ -1,34 +1,62 @@
-{{define "counts"}}<p id="counts" class="text-sm opacity-80" aria-live="polite"{{if .OOB}} hx-swap-oob="true"{{end}}><span{{if .Needs}} class="text-warning"{{end}}><b>{{.Needs}}</b>{{if eq .Needs 1}} needs you{{else}} need you{{end}}</span> · <b>{{.Running}}</b> running · <b>{{.Done}}</b> done</p>{{end}}
+{{define "counts"}}<p id="counts" class="counts" aria-live="polite"{{if .OOB}} hx-swap-oob="true"{{end}}><span{{if .Needs}} class="text-warning"{{end}}><b>{{.Needs}}</b>{{if eq .Needs 1}} needs you{{else}} need you{{end}}</span> · <b>{{.Running}}</b> running · <b>{{.Done}}</b> done</p>{{end}}
 
 {{define "title"}}{{if .Needs}}({{.Needs}}) {{end}}Software Factory – {{.Project}}{{end}}
 
+{{define "new-job"}}
+<div class="fcard tools">
+  <button type="button" id="new-open" class="pill-btn" data-dialog="new-dialog">New job <kbd>N</kbd></button>
+  <p class="tools-rule">Desktop notifications</p>
+  <p class="notify-on">You hear when a job needs you.</p>
+  <p class="notify-off">Blocked in this browser's site settings.</p>
+  <button type="button" id="notify-btn" class="link-btn notify-ask">🔔 Notify me</button>
+</div>
+{{range .Starts}}
+<article id="s-{{.ID}}" class="fcard{{if .Failed}} start-failed{{else}} start{{end}}">
+  <header class="fcard-head"><span class="fcard-tab"><span class="fcard-step">{{if .Failed}}could not start{{else}}starting{{end}}</span></span></header>
+  {{if .Failed}}
+  <p class="sr-only">Could not start</p>
+  <h3 class="fcard-title">{{.Feature}}</h3>
+  <p class="fcard-note">{{.Failed}}</p>
+  <div class="flex items-center gap-2">
+    <button type="button" id="s-dismiss-{{.ID}}" class="btn btn-sm" hx-post="/starts/{{.ID}}/dismiss" hx-disabled-elt="this">Dismiss</button>
+    <span class="ml-auto font-mono text-xs opacity-60 [overflow-wrap:anywhere]">{{.Log}}</span>
+  </div>
+  {{else}}
+  <p class="sr-only">Starting</p>
+  <h3 class="fcard-title">{{.Feature}}</h3>
+  <p class="flex items-center gap-2 text-xs text-info"><span class="loading loading-spinner loading-xs" aria-hidden="true"></span>{{if .Progress}}<span class="stamp" title="{{.Progress}}">{{.Progress}}</span>{{else}}factory new{{end}}</p>
+  {{end}}
+</article>
+{{end}}
+{{end}}
+
+{{define "lane"}}{{with .Lane}}
+{{/* No id: htmx would settle the class, and a lane that opens would stay shut for a frame. */}}
+<section class="lane lane-{{.Key}}{{if .Shut}} shut{{end}}" data-lane="{{.Key}}" data-fill="{{.Fill}}" aria-labelledby="lane-btn-{{.Key}}">
+  {{if .Fixed}}
+  <h2 id="lane-btn-{{.Key}}" class="lane-head"><span class="lane-name">{{.Name}}</span></h2>
+  {{else}}
+  <button id="lane-btn-{{.Key}}" type="button" class="lane-head" data-lane-toggle aria-expanded="{{if .Shut}}false{{else}}true{{end}}" aria-controls="lane-body-{{.Key}}">
+    <span class="lane-count">{{.Count}}</span><span class="lane-name">{{.Name}}</span>
+  </button>
+  {{end}}
+  <div id="lane-body-{{.Key}}" class="lane-body">
+    {{if .Fixed}}{{template "new-job" $.Board}}{{end}}
+    {{range .Jobs}}{{if .Needs}}{{template "ticket" .}}{{else}}{{template "card" .}}{{end}}{{else}}<p class="blank-slate">{{.Empty}}</p>{{end}}
+  </div>
+</section>
+{{end}}{{end}}
+
 {{define "board"}}{{if .OOB}}{{template "counts" .}}<title>{{template "title" .}}</title>{{end}}
 <div id="board" hx-get="/board?sig={{.Sig}}" hx-trigger="every 2s" hx-swap="outerHTML" hx-disinherit="hx-swap" aria-label="Pipeline">
-  {{if .Empty}}<p class="mt-3 rounded-box border border-dashed border-base-content/30 p-4 opacity-70">No jobs yet. Start one with <code>factory new "&lt;feature&gt;"</code>.</p>{{end}}
-  <div class="lanes mt-3">
-    {{range .Lanes}}
-    {{/* No id: htmx would settle the class, and a lane that opens would stay shut for a frame. */}}
-    <section class="lane lane-{{.Key}}{{if .Shut}} shut{{end}}" data-lane="{{.Key}}" aria-labelledby="lane-btn-{{.Key}}">
-      <button id="lane-btn-{{.Key}}" type="button" class="lane-head" data-lane-toggle aria-expanded="{{if .Shut}}false{{else}}true{{end}}" aria-controls="lane-body-{{.Key}}">
-        <span class="lane-name text-sm font-semibold">{{.Name}}</span>
-        <span class="badge badge-sm {{if and (eq .Key "needs") .Count}}badge-warning{{else}}badge-ghost{{end}}">{{.Count}}</span>
-      </button>
-      <div id="lane-body-{{.Key}}" class="lane-body">
-        {{range .Sections}}
-        {{if .Label}}<h3 class="lane-step">{{.Label}} <span>{{len .Jobs}}</span></h3>{{end}}
-        {{range .Jobs}}{{if .Needs}}{{template "ticket" .}}{{else}}{{template "card" .}}{{end}}{{end}}
-        {{else}}<p class="px-0.5 py-2 text-sm opacity-60">{{.Empty}}</p>{{end}}
-        {{if eq .Key "done"}}
-        {{if or .Discarded $.ShowDiscarded}}
-        <label class="label cursor-pointer justify-start gap-2 text-sm">
-          <input id="show-discarded" type="checkbox" name="discarded" value="1" class="toggle toggle-sm" hx-get="/board" hx-trigger="change" hx-target="#board" hx-swap="outerHTML"{{if $.ShowDiscarded}} checked{{end}}>
-          Show discarded ({{len .Discarded}})
-        </label>
-        {{if $.ShowDiscarded}}{{range .Discarded}}{{template "card" .}}{{end}}{{end}}
-        {{end}}
-        {{end}}
-      </div>
-    </section>
-    {{end}}
+  {{if .Empty}}<p class="mx-auto mt-2 mb-4 w-fit text-sm opacity-70">No jobs yet. Start one with <b>New job</b>, or <code>factory new "&lt;feature&gt;"</code>.</p>{{end}}
+  <div class="lanes">
+    <div class="lanes-side lanes-left">
+      {{range .Lanes}}{{if .Left}}{{template "lane" (withBoard . $)}}{{end}}{{end}}
+    </div>
+    {{range .Lanes}}{{if .Fixed}}{{template "lane" (withBoard . $)}}{{end}}{{end}}
+    <div class="lanes-side lanes-right">
+      {{range .Lanes}}{{if not (or .Fixed .Left)}}{{template "lane" (withBoard . $)}}{{end}}{{end}}
+    </div>
   </div>
 </div>{{end}}

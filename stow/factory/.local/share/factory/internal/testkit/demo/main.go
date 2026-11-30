@@ -18,9 +18,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/marco-souza/nixos/stow/factory/internal/config"
 	"github.com/marco-souza/nixos/stow/factory/internal/dashboard"
 	"github.com/marco-souza/nixos/stow/factory/internal/deps"
 	"github.com/marco-souza/nixos/stow/factory/internal/git"
+	"github.com/marco-souza/nixos/stow/factory/internal/job"
 	"github.com/marco-souza/nixos/stow/factory/internal/proc"
 )
 
@@ -32,8 +34,24 @@ func say(a ...any) {
 	fmt.Println(append([]any{"fake:"}, a...)...)
 }
 
-// spawner records the call and does nothing.
-type spawner struct{}
+// spawner records the call and does nothing, but for Detach.
+type spawner struct{ repo string }
+
+// Detach plays `factory new`: the progress a real start logs, then a job
+// waiting on its first grill question.
+func (s spawner) Detach(argv []string, _, logFile string) error {
+	say("detach", strings.Join(argv, " "))
+	now := time.Now()
+	id := now.Format("060102-150405") + "-new"
+	j := job.New(job.NewArgs{ID: id, Branch: "feature/" + id, Base: "main", Feature: argv[len(argv)-1], Repo: s.repo, Harness: config.Claude, Slot: job.NextSlot(s.repo), Now: now})
+	if err := job.Save(job.NewPaths(s.repo, id).JobFile, &j, now); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o750); err != nil {
+		return err
+	}
+	return os.WriteFile(logFile, []byte("✓ base main\n✓ job "+id+" on feature/"+id+"\n"), 0o600)
+}
 
 func (spawner) Start(_ context.Context, r proc.SpawnRequest) error {
 	say("start", r.JobID, r.Window)
@@ -88,7 +106,7 @@ func run() error {
 	var ex proc.Runner = runner{}
 	d := deps.Deps{
 		Exec:    ex,
-		Spawner: spawner{},
+		Spawner: spawner{repo: repo},
 		Git:     &git.Git{Exec: ex, Repo: repo},
 		GH:      &git.GitHub{Exec: ex, Repo: repo},
 		Notify:  func(_ context.Context, title, _ string) { say("notify", title) },

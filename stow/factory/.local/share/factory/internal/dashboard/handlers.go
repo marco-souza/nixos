@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
@@ -60,14 +61,12 @@ func fail(w http.ResponseWriter, err error) {
 	}
 }
 
-func showDiscarded(r *http.Request) bool { return r.FormValue("discarded") == "1" }
-
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "page", s.buildBoard(showDiscarded(r), laneMarks(r)))
+	s.render(w, "page", s.buildBoard(openLane(r)))
 }
 
 func (s *Server) boardHandler(w http.ResponseWriter, r *http.Request) {
-	b := s.buildBoard(showDiscarded(r), laneMarks(r))
+	b := s.buildBoard(openLane(r))
 	if sig := r.URL.Query().Get("sig"); sig != "" && sig == b.Sig {
 		w.WriteHeader(http.StatusNoContent) // htmx swaps nothing: focus and scroll stay
 		return
@@ -649,12 +648,51 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	b := s.buildBoard(showDiscarded(r), laneMarks(r))
+	s.answerBoard(w, r)
+}
+
+// answerBoard answers an action with the board, in its place.
+func (s *Server) answerBoard(w http.ResponseWriter, r *http.Request) {
+	b := s.buildBoard(openLane(r))
 	b.OOB = true
 	w.Header().Set("HX-Retarget", "#board")
 	w.Header().Set("HX-Reswap", "outerHTML")
 	w.Header().Set("HX-Trigger", "actionDone")
 	s.render(w, "board", b)
+}
+
+// newJob runs `factory new` in the background, as the CLI would, and
+// answers with the board, where the start shows until its job is there.
+func (s *Server) newJob(w http.ResponseWriter, r *http.Request) {
+	feature := strings.TrimSpace(r.FormValue("feature"))
+	if feature == "" {
+		fail(w, &machine.CommandError{Msg: "say what to build"})
+		return
+	}
+	s.mu.Lock()
+	s.nextID++
+	id := s.nextID
+	s.mu.Unlock()
+	name := fmt.Sprintf("%s-%d.log", s.deps.Now().Format("060102-150405"), id)
+	log := filepath.Join(job.NewPaths(s.repo, "").FactoryDir, "new", name)
+	argv := []string{s.deps.Self, "new", "--repo", s.repo, "--", feature}
+	if err := s.deps.Spawner.Detach(argv, s.repo, log); err != nil {
+		fail(w, err)
+		return
+	}
+	s.mu.Lock()
+	s.starts = append(s.starts, start{ID: id, Feature: feature, Log: log})
+	s.mu.Unlock()
+	s.answerBoard(w, r)
+}
+
+// dismissStart forgets a start, then answers with the board.
+func (s *Server) dismissStart(w http.ResponseWriter, r *http.Request) {
+	n, _ := strconv.Atoi(r.PathValue("n"))
+	s.mu.Lock()
+	s.starts = slices.DeleteFunc(s.starts, func(st start) bool { return st.ID == n })
+	s.mu.Unlock()
+	s.answerBoard(w, r)
 }
 
 // requireNoDriver fails with a *job.LockError when a live driver holds the

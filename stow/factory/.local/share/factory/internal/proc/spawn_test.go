@@ -53,6 +53,19 @@ func TestAgentRunsInBackgroundAndKillTakesItsTree(t *testing.T) {
 	}
 }
 
+func TestDetachRunsInBackgroundWithItsOutputInTheLog(t *testing.T) {
+	s, p := setup(t)
+	log := filepath.Join(p.FactoryDir, "new", "start.log") // a folder that doesn't exist yet
+	if err := s.Detach([]string{"sh", "-c", `echo "$1 in $(pwd)"; echo oops >&2`, "sh", "hi"}, p.JobDir, log); err != nil {
+		t.Fatal(err)
+	}
+	want := "hi in " + p.JobDir + "\noops\n"
+	if !until(func() bool { b, _ := os.ReadFile(log); return string(b) == want }) {
+		b, _ := os.ReadFile(log)
+		t.Fatalf("log %q, want %q", b, want)
+	}
+}
+
 func TestQuickAgentLeavesExitCode(t *testing.T) {
 	s, p := setup(t)
 	done := filepath.Join(p.DoneDir, "quick")

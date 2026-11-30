@@ -15,6 +15,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/deps"
@@ -39,6 +40,11 @@ type Server struct {
 	deps    deps.Deps
 	port    int
 	tmpl    *template.Template
+	// starts are the `factory new` runs the page started, until their job is
+	// on the board or the reader dismisses a failed one.
+	mu     sync.Mutex
+	starts []start
+	nextID int
 }
 
 // New is a dashboard of repo that listens on port. d's Exec, Spawner, Git, GH
@@ -106,6 +112,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /jobs/{id}/log", s.log)
 	mux.HandleFunc("GET /jobs/{id}/file", s.file)
 	mux.HandleFunc("POST /jobs/{id}/{action}", s.act)
+	mux.HandleFunc("POST /jobs", s.newJob)
+	mux.HandleFunc("POST /starts/{n}/dismiss", s.dismissStart)
 	mux.HandleFunc("GET /static/{file}", func(w http.ResponseWriter, r *http.Request) {
 		// Not http.FileServer: its errors drop the headers the guard set.
 		data, err := fs.ReadFile(static, r.PathValue("file"))
