@@ -93,10 +93,14 @@ func WhatFor(j job.Job) string {
 		if j.Deliverable == job.DeliverReport {
 			return "Read the report: " + show(j, filepath.Join(filepath.Dir(j.Worktree), "jobs", j.ID, "report.md"))
 		}
+		review := "Review the PR"
 		if j.PR != "" {
-			return "Review the PR: " + j.PR
+			review += ": " + j.PR
 		}
-		return "Review the PR"
+		if j.HeldEscalation && judgeFile(j) != "" {
+			review += "; a judge escalated, see " + show(j, judgeFile(j))
+		}
+		return review
 	case job.StageNeedsHuman:
 		file := judgeFile(j)
 		switch {

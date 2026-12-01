@@ -179,8 +179,10 @@ func buildJudge(j *job.Job, o Outcome, lim Limits) {
 	case "CHANGES":
 		nextTrip(j, o, lim)
 	case "ESCALATE":
-		needsHuman(j, job.WaitEscalation, job.StageTestPlanning)
+		// Validate first: the human reviews once, when everything is in.
+		goTo(j, job.StageTestPlanning)
 		judgeFiles(j, o)
+		j.HeldEscalation = true
 	default:
 		unexpected(j, o)
 	}
@@ -242,6 +244,7 @@ func nextTrip(j *job.Job, o Outcome, lim Limits) {
 		return
 	}
 	goTo(j, job.StagePlanning)
+	j.HeldEscalation = false
 	newTrip(j, j.Cycle, j.Trip+1)
 }
 
@@ -292,6 +295,7 @@ func command(j *job.Job, c Command) error {
 		j.ReasonFile = c.File
 		j.QuestionsFile = ""
 		j.FeedbackCount++
+		j.HeldEscalation = false
 		j.Ready = nil
 		j.StoppedReason = ""
 		j.EnvRetries, j.ExtraTrips, j.DiscoveryLoops, j.ExtraDiscoveryLoops = 0, 0, 0, 0
@@ -374,6 +378,7 @@ func needsHuman(j *job.Job, waitingFor job.WaitingFor, resume job.Stage) {
 	j.ResumeStage = resume
 	j.CapHit = ""
 	j.Reason = ""
+	j.HeldEscalation = false
 }
 
 // newTrip starts trip of cycle; each trip gets one ENV retry.

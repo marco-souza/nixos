@@ -272,8 +272,8 @@ func TestRouteBuildJudge(t *testing.T) {
 	t.Run("ESCALATE pauses for the human without spending a trip", func(t *testing.T) {
 		j := routeOK(t, inTrip(in(job.StageBuildJudge)), done(job.StageBuildJudge, verdict("ESCALATE"), reasonFile("/judge.md"), questions("/judge.md")))
 		match(t, j, map[string]any{
-			"stage": "needs-human", "waitingFor": "escalation", "resumeStage": "test-planning", "trip": 1, "capHit": nada,
-			"reasonFile": "/judge.md", "questionsFile": "/judge.md", "waitingSince": ts(now),
+			"stage": "test-planning", "waitingFor": nada, "trip": 1, "heldEscalation": true,
+			"reasonFile": "/judge.md", "questionsFile": "/judge.md",
 		})
 		trips(t, j, withJudge(rec(1, 1), "ESCALATE", ""))
 	})

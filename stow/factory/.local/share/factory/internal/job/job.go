@@ -128,16 +128,20 @@ type Job struct {
 	CapHit        CapHit `json:"capHit,omitempty"`
 	ReasonFile    string `json:"reasonFile,omitempty"`
 	// QuestionsFile may point at <jobDir>/docs/design.md.
-	QuestionsFile string            `json:"questionsFile,omitempty"`
-	FeedbackCount int               `json:"feedbackCount"`
-	Ready         *bool             `json:"ready"`
-	PR            string            `json:"pr,omitempty"`
-	QAURL         string            `json:"qaUrl,omitempty"`
-	Running       []string          `json:"running"`
-	Trips         []TripRecord      `json:"trips"`
-	Discovery     []DiscoveryRecord `json:"discovery"`
-	CreatedAt     time.Time         `json:"createdAt"`
-	UpdatedAt     time.Time         `json:"updatedAt"`
+	QuestionsFile string `json:"questionsFile,omitempty"`
+	// HeldEscalation: the build judge escalated, and the job went on to
+	// validate so the human reviews once, with everything in. Its questions
+	// wait in QuestionsFile for human-review.
+	HeldEscalation bool              `json:"heldEscalation,omitempty"`
+	FeedbackCount  int               `json:"feedbackCount"`
+	Ready          *bool             `json:"ready"`
+	PR             string            `json:"pr,omitempty"`
+	QAURL          string            `json:"qaUrl,omitempty"`
+	Running        []string          `json:"running"`
+	Trips          []TripRecord      `json:"trips"`
+	Discovery      []DiscoveryRecord `json:"discovery"`
+	CreatedAt      time.Time         `json:"createdAt"`
+	UpdatedAt      time.Time         `json:"updatedAt"`
 }
 
 // NewArgs are the inputs of New.

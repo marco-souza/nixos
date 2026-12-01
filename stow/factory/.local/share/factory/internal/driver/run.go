@@ -290,8 +290,12 @@ func (r *run) writePRBody(ctx context.Context, j job.Job) error {
 }
 
 // decision is what a pause asks the human, for the top of the PR body; ""
-// when the job is not paused. A failure shows its full reason, fenced.
+// when the job is not paused. A failure shows its full reason, fenced. The
+// review after validation also asks what the build judge held back.
 func (r *run) decision(j job.Job) string {
+	if j.Stage == job.StageHumanReview && j.HeldEscalation {
+		j.Stage, j.WaitingFor, j.CapHit = job.StageNeedsHuman, job.WaitEscalation, ""
+	}
 	if j.Stage != job.StageNeedsHuman {
 		return ""
 	}
