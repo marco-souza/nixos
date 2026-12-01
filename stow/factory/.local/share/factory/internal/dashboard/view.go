@@ -292,6 +292,12 @@ func (s *Server) buildBoard(open string) boardView {
 			running[group] = append(running[group], c)
 		}
 	}
+	// Discard moves a job's folder to the archive, so List no longer sees it.
+	for _, a := range job.ListArchived(s.repo) {
+		v := s.cardView(a.Job)
+		v.Stamp = lastMove(a.ActivityLog)
+		discarded = append(discarded, v)
+	}
 	// The longest wait first.
 	slices.SortStableFunc(waiting, func(a, c job.Job) int { return waitedSince(a).Compare(waitedSince(c)) })
 	for _, name := range laneNames {

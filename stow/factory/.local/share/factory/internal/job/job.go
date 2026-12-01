@@ -261,6 +261,30 @@ func List(repo string) []Job {
 	return jobs
 }
 
+// Archived is a discarded job whose folder moved to .factory/archive/.
+type Archived struct {
+	Job         Job
+	ActivityLog string
+}
+
+// ListArchived lists the discarded jobs in .factory/archive/, newest first.
+func ListArchived(repo string) []Archived {
+	dir := filepath.Join(NewPaths(repo, "").FactoryDir, "archive")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []Archived
+	for _, e := range entries {
+		folder := filepath.Join(dir, e.Name())
+		if j, err := Load(filepath.Join(folder, "job.json")); err == nil {
+			out = append(out, Archived{Job: j, ActivityLog: filepath.Join(folder, "activity.log")})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Archived) int { return b.Job.CreatedAt.Compare(a.Job.CreatedAt) })
+	return out
+}
+
 // AppendActivity adds a timestamped line to the activity log.
 func AppendActivity(file, line string, now time.Time) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
