@@ -1,17 +1,16 @@
 {
-  "defaultProvider": "openrouter",
-  "defaultModel": "nvidia/nemotron-3-ultra-550b-a55b:free",
+  "defaultProvider": "mongodb-ai-gateway",
+  "defaultModel": "gpt-6-luna",
   "defaultThinkingLevel": "high",
   "hideThinkingBlock": true,
   "enabledModels": [
     "openrouter/openrouter/free",
-    "openrouter/openrouter/fusion",
-    "openrouter/openrouter/pareto-code",
-    "openrouter/openrouter/auto",
-    "openrouter/openrouter/auto-beta",
     "openrouter/nvidia/nemotron-3.5-super-vl:free",
     "openrouter/nvidia/nemotron-3.5-lightning:free",
-    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
+    "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+    "mongodb-ai-gateway/gpt-6.1-sol",
+    "mongodb-ai-gateway/gpt-6-luna",
+    "mongodb-ai-gateway/gpt-6.2-sol"
   ],
   "theme": "dark",
   "externalEditor": "nvim",

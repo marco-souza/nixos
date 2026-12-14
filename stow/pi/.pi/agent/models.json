@@ -1,0 +1,39 @@
+{
+  "$schema": "https://pi.dev/schemas/models.schema.json",
+  "providers": {
+    "mongodb-ai-gateway": {
+      "name": "MongoDB AI Gateway",
+      "baseUrl": "https://ai-gateway.corp.mongodb.com/openai/v1",
+      "api": "openai-responses",
+      "apiKey": "$AI_GATEWAY_API_KEY",
+      "models": [
+        { "id": "gpt-6.1-sol", "name": "GPT-6.1 Sol" },
+        {
+          "id": "gpt-6-luna",
+          "name": "GPT-6 Luna",
+          "reasoning": true,
+          "input": ["text", "image"],
+          "contextWindow": 1050000,
+          "maxTokens": 128000
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "name": "GPT-6.2 Sol",
+          "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "max"
+          },
+          "input": ["text", "image"],
+          "contextWindow": 1050000,
+          "maxTokens": 128000
+        }
+      ]
+    }
+  }
+}

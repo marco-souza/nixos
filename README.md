@@ -24,6 +24,7 @@ nixos/
 │   ├── ghostty/.config/ghostty/     # Terminal emulator config
 │   ├── mise/mise.toml               # Tool version manager
 │   ├── pi/.pi/                      # Pi coding agent config + skills
+│   ├── rex/.config/rex/             # Rex terminal config (init.lua)
 │   ├── tmux/.tmux.conf              # Terminal multiplexer
 │   └── zsh/                         # Shell config, aliases, utilities
 ├── Makefile                         # Shortcuts for rebuild / update / check
@@ -52,6 +53,7 @@ nixos/
 | `ghostty` | Ghostty terminal config (theme, opacity) |
 | `mise`    | Tool versions: pi, claude-code, bun, deno, odin |
 | `pi`      | Pi coding agent + skills + task pipeline |
+| `rex`     | Rex terminal config (`init.lua` keybindings) |
 | `tmux`    | Tmux config (vi mode, auto-rename, extended keys) |
 | `zsh`     | Shell rc, aliases (git, docker, mise, tmux), utilities |
 
