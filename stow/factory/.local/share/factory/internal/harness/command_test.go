@@ -241,7 +241,7 @@ func TestInteractiveCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "claude --resume " + sid + " --model 'sonnet' --permission-mode auto --add-dir '" + dir + "'" +
+	want := "claude --resume " + sid + " --append-system-prompt-file '/job/run/system.md' --model 'sonnet' --permission-mode auto --add-dir '" + dir + "'" +
 		" --allowedTools 'Read,Bash,Write' --disallowedTools 'Grep,Glob,Edit,Agent'"
 	if got != want {
 		t.Errorf("claude got:\n%s\nwant:\n%s", got, want)
@@ -252,7 +252,7 @@ func TestInteractiveCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	mcp := filepath.Join(dir, "run", "playwright.mcp.json")
-	want = "claude --resume " + sid + " --permission-mode auto --add-dir '" + dir + "' --mcp-config '" + mcp + "'" +
+	want = "claude --resume " + sid + " --append-system-prompt-file '/job/run/system.md' --permission-mode auto --add-dir '" + dir + "' --mcp-config '" + mcp + "'" +
 		" --allowedTools '" + strings.Join(append([]string{"Read"}, PlaywrightTools...), ",") + "'" +
 		" --disallowedTools 'Grep,Glob,Bash,Edit,Write,Agent'"
 	if got != want {
@@ -263,7 +263,7 @@ func TestInteractiveCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = "pi --session " + sid + " --model 'm' --tools 'read,find,ls,bash'"
+	want = "pi --session " + sid + " --append-system-prompt '/job/run/system.md' --model 'm' --tools 'read,find,ls,bash'"
 	if got != want {
 		t.Errorf("pi got:\n%s\nwant:\n%s", got, want)
 	}
@@ -273,7 +273,7 @@ func TestInteractiveCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	ext := filepath.Join(dir, "run", "playwright.pi.js")
-	want = "pi --session " + sid + " --model 'm' -e '" + ext + "' --tools '" +
+	want = "pi --session " + sid + " --append-system-prompt '/job/run/system.md' --model 'm' -e '" + ext + "' --tools '" +
 		strings.Join(append([]string{"read"}, PlaywrightTools...), ",") + "'"
 	if got != want {
 		t.Errorf("pi browser got:\n%s\nwant:\n%s", got, want)

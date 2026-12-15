@@ -100,12 +100,13 @@ func build(m mode, role Role, r Resolved, f Files, jobDir string) (string, error
 		}
 		denied = append(denied, "Agent")
 		args := []string{"claude"}
-		switch m {
-		case modeInteractive:
+		if m == modeInteractive {
 			args = append(args, "--resume", f.SessionID)
-		default:
-			args = append(args, "-p", task, "--append-system-prompt-file", proc.Shq(f.System))
+		} else {
+			args = append(args, "-p", task)
 		}
+		// The prompt flag is per invocation: a resumed session does not keep it.
+		args = append(args, "--append-system-prompt-file", proc.Shq(f.System))
 		if r.Model != "" {
 			args = append(args, "--model", proc.Shq(r.Model))
 		}
@@ -148,8 +149,9 @@ func build(m mode, role Role, r Resolved, f Files, jobDir string) (string, error
 	if m == modeInteractive {
 		args = append(args, "--session", f.SessionID)
 	} else {
-		args = append(args, "-p", "--append-system-prompt", proc.Shq(f.System))
+		args = append(args, "-p")
 	}
+	args = append(args, "--append-system-prompt", proc.Shq(f.System))
 	if r.Model != "" {
 		args = append(args, "--model", proc.Shq(r.Model))
 	}
