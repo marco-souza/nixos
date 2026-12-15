@@ -11,12 +11,16 @@ import (
 
 // chooseSpawner turns the config's spawner ("auto", "rex" or "process") into
 // the one a new job stores: "rex" or "process". "auto" takes rex when a rex
-// server answers, and process otherwise, also when rex is not installed.
+// server is already running, and process otherwise, also when rex is not
+// installed: it never starts a server. "rex" lets rex start one.
 func chooseSpawner(ctx context.Context, want string, exec proc.Runner) (string, error) {
 	if want == "process" {
 		return "process", nil
 	}
 	argv := []string{"rex", "whoami", "--json"}
+	if want == "auto" {
+		argv = append(argv, "--autostart=false")
+	}
 	r, err := exec.Run(ctx, argv, proc.Opts{})
 	if err == nil {
 		err = proc.Check(argv, r)

@@ -22,7 +22,7 @@ If `factory` is not found, tell the user to run `mise run install` in
 | `/factory unblock <job> <decision>` | `factory unblock <job> -- "<decision>"`: settles what a failed or blocked step stopped on, and reruns that step |
 | `/factory run <job>` | `factory run <job>` |
 | `/factory logs <job> [<role>]` | `factory logs <job> [<role>]` |
-| `/factory attach <job> [<window>]` | Don't run it: it opens an interactive TUI. Tell the user to run `! factory attach <job> [<window>]` themselves to take over an agent; it also settles a stopped job when their changes make the output pass |
+| `/factory attach <job> [<window>]` | Don't run it: it opens an interactive TUI. Tell the user to run `factory attach <job> [<window>]` in their own terminal (`!` in this chat is not a terminal) to take over an agent; it also settles a stopped job when their changes make the output pass |
 | `/factory discard <job>` | confirm with the user first, then `factory discard <job> --yes` |
 | `/factory dashboard` | `factory dashboard`, in the background; give the user the URL it prints |
 

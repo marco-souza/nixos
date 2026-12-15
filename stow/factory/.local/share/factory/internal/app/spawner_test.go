@@ -69,6 +69,10 @@ func TestChooseSpawner(t *testing.T) {
 			if tt.want == "process" && len(tt.runner.calls) != 0 {
 				t.Errorf("process must not ask rex, ran %v", tt.runner.calls)
 			}
+			// auto must never start a rex server: no server means process.
+			if want := []string{"rex", "whoami", "--json", "--autostart=false"}; tt.want == "auto" && !reflect.DeepEqual(tt.runner.calls, [][]string{want}) {
+				t.Errorf("auto ran %v, want %v", tt.runner.calls, want)
+			}
 		})
 	}
 }

@@ -92,9 +92,9 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 			_ = releaseMarker(marker, token)
 		}
 	}()
-	if d.Spawner.IsAlive(id, rec.Window) {
-		d.Spawner.Kill(id, rec.Window)
-	}
+	// Also when it is dead: a failed agent's rex tab stays open, and the
+	// TUI's tab would orphan it. Both spawners take a dead target.
+	d.Spawner.Kill(id, rec.Window)
 	if err := os.Remove(rec.Done); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return AttachResult{}, err
 	}

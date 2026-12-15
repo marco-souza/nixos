@@ -246,8 +246,9 @@ func TestAttachStillFailing(t *testing.T) {
 			if want := (AttachResult{Window: "builder-general-2", Problem: tt.problem}); res != want {
 				t.Errorf("result = %+v, want %+v", res, want)
 			}
-			if len(e.sp.killed) != 0 {
-				t.Errorf("killed a dead agent: %v", e.sp.killed)
+			// A failed agent's kept-open rex tab is closed, not orphaned.
+			if want := []string{"builder-general-2"}; !reflect.DeepEqual(e.sp.killed, want) {
+				t.Errorf("killed %v, want %v", e.sp.killed, want)
 			}
 			if after := loadJob(t, e); after.Stage != before.Stage || len(after.Decisions) != 0 || after.ResumeWith != "" {
 				t.Errorf("job changed: stage %s, decisions %v, resumeWith %q", after.Stage, after.Decisions, after.ResumeWith)

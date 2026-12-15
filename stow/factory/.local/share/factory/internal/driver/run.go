@@ -183,12 +183,27 @@ func (r *run) stopLeftovers() error {
 		return nil
 	}
 	for _, w := range j.Running {
+		// A human attached to it (factory attach) holds its TUI: leave it.
+		if r.attached(w) {
+			continue
+		}
 		if r.deps.Spawner.IsAlive(j.ID, w) {
 			r.deps.Spawner.Kill(j.ID, w)
 			r.note("stopped " + w + ", left running by an earlier driver")
 		}
 	}
 	return r.update(func(j *job.Job) { j.Running = []string{} })
+}
+
+// attached reports whether a human is attached to the top-level agent in
+// window.
+func (r *run) attached(window string) bool {
+	rec, ok := job.LatestAgentRecord(r.paths, func(a job.AgentRecord) bool { return a.Window == window && a.Parent == "" })
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(r.paths.Attached(rec.Base))
+	return err == nil
 }
 
 // detail is ` (verdicts or reason)` for a transition line.

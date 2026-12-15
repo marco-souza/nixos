@@ -103,7 +103,7 @@ a fresh worktree), `hooks` (`prOpened`, `qaUrl`, `qaReady`), `validators`
 (`e2e`, `user`, `load`, `capacity`), `roles` (per-role `tier`, `timeoutMin`),
 `defaultHarness`, `models`, `timeoutsMin`, `maxTrips`, `maxDiscoveryLoops`,
 `qaReadyTimeoutMin`, `qaPollSec`, `spawner` (`auto`, `rex` or `process`;
-default `auto`: rex when a rex server is reachable) and `maxSubagents`
+default `auto`: rex when a rex server is already running) and `maxSubagents`
 (default 3, subagents an agent may run at once).
 
 `prTitle` is a PR title template with `{type}` and `{ticket}` (from the
@@ -173,7 +173,8 @@ leaves the agent alive and fails the start, rather than open a second
 session.
 
 The spawner is chosen once, at `factory new` (`spawner: auto` picks rex when
-`rex whoami` succeeds, else process) and stored in the job, so a job keeps its
+`rex whoami --autostart=false` succeeds, so it never starts a rex server,
+else process) and stored in the job, so a job keeps its
 spawner whichever terminal later inspects it. A job without one uses the
 process spawner: background scripts with logs in `logs/`, as before.
 
@@ -188,7 +189,8 @@ grill otherwise decides, and no size means large. `factory status` shows
 `small` next to the stage.
 
 If the builder or the build-judge finds the change needs design work, it says
-`UPSIZE` (`STATUS: UPSIZE` in the builder's notes). The job becomes large and
+`UPSIZE` (`STATUS: UPSIZE` in the builder's notes, `VERDICT: UPSIZE` from the
+build-judge). The job becomes large and
 goes to tech discovery; the planner then plans the full change on top of what
 the builder already did.
 

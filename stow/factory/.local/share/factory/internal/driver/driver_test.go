@@ -869,3 +869,43 @@ func TestRequirementsSizeUnlessFlagged(t *testing.T) {
 		}
 	}
 }
+
+// leftoverSpawner has every agent alive and records kills.
+type leftoverSpawner struct {
+	proc.InlineSpawner
+	killed []string
+}
+
+func (*leftoverSpawner) IsAlive(string, string) bool { return true }
+func (s *leftoverSpawner) Kill(_, window string)     { s.killed = append(s.killed, window) }
+
+// A driver restarted while a human is attached leaves the human's TUI be.
+func TestStopLeftoversSkipsAttached(t *testing.T) {
+	r := newTestRun(t, &fakeRunner{})
+	sp := &leftoverSpawner{}
+	r.deps.Spawner = sp
+	if err := os.MkdirAll(r.paths.RunDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, rec := range []job.AgentRecord{
+		{Base: "builder-general-2", Window: "builder-general-2", Role: "builder-general"},
+		{Base: "reviewer-code-1", Window: "reviewer-code", Role: "reviewer-code"},
+	} {
+		if err := job.SaveAgentRecord(r.paths.AgentRecord(rec.Base), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(r.paths.Attached("builder-general-2"), []byte("token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.job.Running = []string{"builder-general-2", "reviewer-code"}
+	if err := r.stopLeftovers(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"reviewer-code"}; !reflect.DeepEqual(sp.killed, want) {
+		t.Errorf("killed %v, want %v", sp.killed, want)
+	}
+	if got := r.snapshot().Running; len(got) != 0 {
+		t.Errorf("running = %v, want none", got)
+	}
+}

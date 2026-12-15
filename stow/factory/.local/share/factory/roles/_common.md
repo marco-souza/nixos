@@ -77,12 +77,14 @@ review is `git diff origin/<base>...HEAD` (fetch first).
 
 ## Subagents
 
-For a question you can hand off (where something lives, what a command
-prints, what a doc says), run `factory spawn helper -- "<question>"` with
-Bash. For a separable piece of code work, spawn a builder instead:
-`factory spawn builder-<specialist> -- "<task>"`. The command blocks until
-the subagent is done and prints its answer; a failure exits non-zero with
-the reason. A subagent can take many minutes: give that Bash call the
+For research or any read-only question you can hand off (where something
+lives, what a command prints, what a doc says), run
+`factory spawn helper -- "<question>"` with Bash. For a separable piece of
+code work, spawn a builder instead:
+`factory spawn builder-<specialist> -- "<task>"`, and only one builder at a
+time: builders share your worktree and its git index. The command blocks
+until the subagent is done and prints its answer; a failure exits non-zero
+with the reason. A subagent can take many minutes: give that Bash call the
 longest timeout your tool allows. Run at most a few at once. Subagents can't
 spawn subagents.
 
