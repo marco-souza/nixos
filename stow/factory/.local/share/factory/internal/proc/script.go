@@ -30,8 +30,9 @@ type SpawnRequest struct {
 	// Interactive runs Command directly on the terminal, with no tee and no
 	// tail, so a TUI keeps its terminal.
 	Interactive bool
-	// Cleanup are files the script removes after it writes the done file.
-	Cleanup []string
+	// Marker is a file the script removes when it ends, but only while the
+	// file still holds MarkerToken: a newer owner's marker stays. "" is none.
+	Marker, MarkerToken string
 }
 
 // Spawner starts agents and the driver in the background.
@@ -64,21 +65,19 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 	}
 	// A bad cwd must still leave an exit code, or the waiter runs to its timeout.
 	cdFail := "{ echo 97 > " + Shq(req.DoneFile) + "; exit 97; }"
-	tmp := Shq(req.ScriptFile + ".tmp")
 	// Each run gets its own scratch folder, deleted here: agents can't run
 	// `rm -rf` (the managed policy denies it). Playwright saves into it too.
-	cleanup := ""
-	if len(req.Cleanup) > 0 {
-		quoted := make([]string, len(req.Cleanup))
-		for i, f := range req.Cleanup {
-			quoted[i] = Shq(f)
-		}
-		cleanup = "rm -f " + strings.Join(quoted, " ")
+	tmp := Shq(req.ScriptFile + ".tmp")
+	release := ""
+	if req.Marker != "" {
+		m := Shq(req.Marker)
+		release = `[ "$(cat ` + m + ` 2>/dev/null)" = ` + Shq(req.MarkerToken) + ` ] && rm -f ` + m
 	}
 	lines := []string{"#!/usr/bin/env bash", "set -o pipefail"}
-	if cleanup != "" {
-		// A closed terminal or tab, or a kill, still cleans up.
-		lines = append(lines, "trap "+Shq(cleanup)+" HUP TERM")
+	if release != "" {
+		// A closed terminal or tab, or a kill, releases the marker and
+		// exits: a killed script never writes the done file.
+		lines = append(lines, "trap "+Shq(release+"; rm -rf "+tmp+"; exit 129")+" HUP TERM")
 	}
 	lines = append(lines,
 		"cd "+Shq(req.Cwd)+" || "+cdFail,
@@ -93,8 +92,8 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 		lines = append(lines, req.Command+" 2>&1 | tee -a "+Shq(req.LogFile)+tail, `status="${PIPESTATUS[0]}"`)
 	}
 	lines = append(lines, "rm -rf "+tmp, `echo "$status" > `+Shq(req.DoneFile))
-	if cleanup != "" {
-		lines = append(lines, cleanup)
+	if release != "" {
+		lines = append(lines, release)
 	}
 	script := strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(req.ScriptFile, []byte(script), 0o600); err != nil {

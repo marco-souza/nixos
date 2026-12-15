@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -71,7 +72,11 @@ type attachEnv struct {
 	tty   *tty
 	d     deps.Deps
 	log   []string
+	// token is what the marker held while the TUI ran.
+	token string
 }
+
+var tokenRE = regexp.MustCompile(`^[0-9a-f]{16,}$`)
 
 // newAttachEnv is a job stopped in needs-human after a failed build, with
 // two builder records; the newer, builder-general-2, got stuck.
@@ -128,9 +133,11 @@ func newAttachEnv(t *testing.T, spawner string) *attachEnv {
 // it is "".
 func (e *attachEnv) human(t *testing.T, output string) {
 	t.Helper()
-	if _, err := os.Stat(e.paths.Attached(e.rec.Base)); err != nil {
-		t.Errorf("no attached marker while the TUI runs: %v", err)
+	token, err := os.ReadFile(e.paths.Attached(e.rec.Base))
+	if err != nil || !tokenRE.Match(token) {
+		t.Errorf("attached marker while the TUI runs = %q, %v; want a token", token, err)
 	}
+	e.token = string(token)
 	if _, err := os.Stat(e.rec.Done); !os.IsNotExist(err) {
 		t.Errorf("stale done file while the TUI runs: %v", err)
 	}
@@ -187,7 +194,7 @@ func TestAttachNeedsHumanSettles(t *testing.T) {
 	}
 	for _, part := range []string{
 		"claude --resume " + attachSession + " ",
-		"echo \"$status\" > '" + e.rec.Done + "'\nrm -f '" + e.paths.Attached(e.rec.Base) + "'\n",
+		"echo \"$status\" > '" + e.rec.Done + "'\n[ \"$(cat '" + e.paths.Attached(e.rec.Base) + "' 2>/dev/null)\" = '" + e.token + "' ] && rm -f '" + e.paths.Attached(e.rec.Base) + "'\n",
 	} {
 		if !strings.Contains(string(text), part) {
 			t.Errorf("attach script lacks %q:\n%s", part, text)
@@ -310,7 +317,7 @@ func TestAttachRexOpensTabAndWaits(t *testing.T) {
 	got := e.sp.started[0]
 	if !got.Interactive || got.JobID != "demo" || got.Window != "builder-general-2" || got.Cwd != e.rec.Cwd ||
 		got.ScriptFile != e.rec.Script+".attach.sh" || got.DoneFile != e.rec.Done || !strings.HasPrefix(got.Command, "claude --resume "+attachSession) ||
-		!reflect.DeepEqual(got.Cleanup, []string{e.paths.Attached(e.rec.Base)}) {
+		got.Marker != e.paths.Attached(e.rec.Base) || got.MarkerToken != e.token {
 		t.Errorf("request = %+v", got)
 	}
 	if e.sp.drivers != 0 || len(loadJob(t, e).Decisions) != 0 {
@@ -341,6 +348,23 @@ func TestAttachStoppedWaitKeepsMarker(t *testing.T) {
 	}
 	if e.sp.drivers != 0 || len(loadJob(t, e).Decisions) != 0 {
 		t.Error("a stopped wait settled the job")
+	}
+}
+
+func TestAttachLeavesNewerMarker(t *testing.T) {
+	e := newAttachEnv(t, "")
+	// A second attach took over while this TUI ran.
+	e.tty.act = func([]string) {
+		e.human(t, "STATUS: BLOCKED\n")
+		if err := os.WriteFile(e.paths.Attached(e.rec.Base), []byte("newer"), 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := Attach(t.Context(), e.repo, "demo", "", e.d, true); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(e.paths.Attached(e.rec.Base)); err != nil || string(data) != "newer" {
+		t.Errorf("newer marker = %q, %v; want it untouched", data, err)
 	}
 }
 

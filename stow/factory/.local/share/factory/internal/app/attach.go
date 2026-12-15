@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -64,10 +66,11 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	}
 
 	// The run script removes the marker when the TUI exits, even if this
-	// command was stopped.
-	marker := paths.Attached(rec.Base)
-	req.Cleanup = []string{marker}
-	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+	// command was stopped. The token makes it this attach's: a later attach
+	// of the same agent writes its own, and the older script leaves it be.
+	marker, token := paths.Attached(rec.Base), newToken()
+	req.Marker, req.MarkerToken = marker, token
+	if err := os.WriteFile(marker, []byte(token), 0o600); err != nil {
 		return AttachResult{}, err
 	}
 	// Never left behind, or a waiting driver waits without a timeout; but
@@ -75,7 +78,7 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	running := false
 	defer func() {
 		if !running {
-			_ = os.Remove(marker)
+			_ = releaseMarker(marker, token)
 		}
 	}()
 	if d.Spawner.IsAlive(id, rec.Window) {
@@ -89,7 +92,7 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	if running, err = runAttached(ctx, req, d, cur.Spawner == "rex" && !tty); err != nil || running {
 		return res, err
 	}
-	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := releaseMarker(marker, token); err != nil {
 		return res, err
 	}
 	// Only a stopped failure is unblocked; anything else is left as it is.
@@ -187,6 +190,30 @@ func runAttached(ctx context.Context, req proc.SpawnRequest, d deps.Deps, inTab 
 	default:
 		return true, err
 	}
+}
+
+// newToken is a random hex string that marks one attach.
+func newToken() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand does not fail on supported platforms
+	return hex.EncodeToString(b[:])
+}
+
+// releaseMarker removes marker while it still holds token.
+func releaseMarker(marker, token string) error {
+	data, err := os.ReadFile(marker)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case string(data) != token:
+		return nil
+	}
+	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // outputProblem is why rec's output doesn't settle its step, or "".
