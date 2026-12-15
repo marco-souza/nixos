@@ -121,6 +121,35 @@ func TestWriteRunScript(t *testing.T) {
 	}
 }
 
+func TestWriteRunScriptEnvAndInteractive(t *testing.T) {
+	f := t.TempDir() + "/a.sh"
+	req := SpawnRequest{
+		Cwd: "/w", Command: "claude", ScriptFile: f, LogFile: "/l", DoneFile: "/d", Tail: "claude",
+		Env: map[string]string{"B_VAR": "it's", "A_VAR": "1"},
+	}
+	s, err := WriteRunScript("/bin/factory", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exports := "export A_VAR='1'\nexport B_VAR='it'\\''s'\n"
+	if !strings.Contains(s, exports) || !strings.Contains(s, "tee -a '/l' | '/bin/factory' tail --format claude") {
+		t.Errorf("script =\n%s", s)
+	}
+
+	req.Interactive = true
+	s, err = WriteRunScript("/bin/factory", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s, "tee") || strings.Contains(s, "tail") || strings.Contains(s, "PIPESTATUS") {
+		t.Errorf("interactive script pipes:\n%s", s)
+	}
+	want := exports + "claude\nstatus=\"$?\"\nrm -rf '" + f + ".tmp'\necho \"$status\" > '/d'\n"
+	if !strings.HasSuffix(s, want) {
+		t.Errorf("interactive script =\n%s\nwant suffix\n%s", s, want)
+	}
+}
+
 func TestRunScriptScratch(t *testing.T) {
 	dir := t.TempDir()
 	script, out, done := dir+"/a.sh", dir+"/out", dir+"/done"

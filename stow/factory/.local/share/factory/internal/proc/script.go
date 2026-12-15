@@ -2,8 +2,10 @@ package proc
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,14 @@ type SpawnRequest struct {
 	DoneFile   string
 	// Tail is the harness to format output for ("claude", "pi"); "" means none.
 	Tail string
+	// Parent is the window to split from, when the spawner can; "" opens a
+	// window of its own.
+	Parent string
+	// Env is exported by the run script, sorted by key.
+	Env map[string]string
+	// Interactive runs Command directly on the terminal, with no tee and no
+	// tail, so a TUI keeps its terminal.
+	Interactive bool
 }
 
 // Spawner starts agents and the driver in the background.
@@ -60,11 +70,16 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 		"set -o pipefail",
 		"cd " + Shq(req.Cwd) + " || " + cdFail,
 		"mkdir -p " + tmp + " && export TMPDIR=" + tmp + " PLAYWRIGHT_MCP_OUTPUT_DIR=" + tmp + "/playwright",
-		req.Command + " 2>&1 | tee -a " + Shq(req.LogFile) + tail,
-		`status="${PIPESTATUS[0]}"`,
-		"rm -rf " + tmp,
-		`echo "$status" > ` + Shq(req.DoneFile),
 	}
+	for _, k := range slices.Sorted(maps.Keys(req.Env)) {
+		lines = append(lines, "export "+k+"="+Shq(req.Env[k]))
+	}
+	if req.Interactive {
+		lines = append(lines, req.Command, `status="$?"`)
+	} else {
+		lines = append(lines, req.Command+" 2>&1 | tee -a "+Shq(req.LogFile)+tail, `status="${PIPESTATUS[0]}"`)
+	}
+	lines = append(lines, "rm -rf "+tmp, `echo "$status" > `+Shq(req.DoneFile))
 	script := strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(req.ScriptFile, []byte(script), 0o600); err != nil {
 		return "", err

@@ -107,3 +107,61 @@ func TestWaitForFile(t *testing.T) {
 		t.Error("want timeout")
 	}
 }
+
+func TestJobSpawnerDispatch(t *testing.T) {
+	proc, p := setup(t)
+	rr := &rexRunner{answers: map[string]Result{"window new ": {Stdout: `{"block_ids": ["block:7"]}`}}}
+	rex := RexSpawner{Repo: proc.Repo, Self: "factory", Exec: rr}
+	js := JobSpawner{Repo: proc.Repo, Process: proc, Rex: rex}
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(spawner string) {
+		t.Helper()
+		j := job.Job{Version: job.Version, ID: "j", Spawner: spawner}
+		if err := job.Save(p.JobFile, &j, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("rex")
+	req := SpawnRequest{
+		JobID: "j", Window: "a", Cwd: p.JobDir, Command: "true",
+		ScriptFile: filepath.Join(p.RunDir, "a.sh"), LogFile: filepath.Join(p.LogsDir, "a.log"), DoneFile: filepath.Join(p.DoneDir, "a"),
+	}
+	if err := js.Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(rr.find("window new ")) != 1 {
+		t.Errorf("rex job did not reach rex: %q", rr.calls)
+	}
+	if _, err := os.Stat(pidFile(p.RunDir, "a")); err == nil {
+		t.Error("rex job started a process")
+	}
+
+	for _, spawner := range []string{"", "process"} {
+		write(spawner)
+		rr.calls = nil
+		req.Window = "b" + spawner
+		req.ScriptFile = filepath.Join(p.RunDir, req.Window+".sh")
+		if err := js.Start(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+		if len(rr.calls) != 0 {
+			t.Errorf("spawner %q reached rex: %q", spawner, rr.calls)
+		}
+		if _, err := os.Stat(pidFile(p.RunDir, req.Window)); err != nil {
+			t.Errorf("spawner %q: no pid file: %v", spawner, err)
+		}
+	}
+	js.KillAgents("j")
+}
+
+func TestJobSpawnerMissingJobUsesProcess(t *testing.T) {
+	proc, _ := setup(t)
+	rr := &rexRunner{}
+	js := JobSpawner{Repo: proc.Repo, Process: proc, Rex: RexSpawner{Repo: proc.Repo, Exec: rr}}
+	if js.IsAlive("nope", "a") || len(rr.calls) != 0 {
+		t.Errorf("missing job: calls = %q", rr.calls)
+	}
+}

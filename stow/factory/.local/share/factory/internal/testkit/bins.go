@@ -14,6 +14,8 @@ type Bins struct {
 	Factory   string
 	FakeAgent string
 	GH        string
+	// Rex is the fake rex, built as `rex`; it needs FAKEREX_DIR.
+	Rex string
 }
 
 // moduleRoot is the folder with go.mod, found from the working directory up.
@@ -34,7 +36,7 @@ func moduleRoot() (string, error) {
 	}
 }
 
-// BuildBins builds the factory, the fake agent and the fake gh (as `gh`)
+// BuildBins builds the factory, the fake agent, the fake gh (as `gh`) and the fake rex (as `rex`)
 // into <dir>/bin. Call it once, from TestMain.
 func BuildBins(dir string) (Bins, error) {
 	root, err := moduleRoot()
@@ -47,11 +49,13 @@ func BuildBins(dir string) (Bins, error) {
 		Factory:   filepath.Join(bin, "factory"),
 		FakeAgent: filepath.Join(bin, "fake-agent"),
 		GH:        filepath.Join(bin, "gh"),
+		Rex:       filepath.Join(bin, "rex"),
 	}
 	for out, pkg := range map[string]string{
 		b.Factory:   "./cmd/factory",
 		b.FakeAgent: "./internal/testkit/fakeagent",
 		b.GH:        "./internal/testkit/fakegh",
+		b.Rex:       "./internal/testkit/fakerex",
 	} {
 		cmd := exec.Command("go", "build", "-o", out, pkg) //nolint:noctx // TestMain has no context
 		cmd.Dir = root
