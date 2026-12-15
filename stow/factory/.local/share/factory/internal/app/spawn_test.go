@@ -256,6 +256,32 @@ func TestSpawnToolIntersection(t *testing.T) {
 	}
 }
 
+// A child has the browser only when its role and its parent's role both do.
+func TestSpawnBrowserNeedsBoth(t *testing.T) {
+	tests := []struct {
+		name, parentRole string
+		browser          bool
+	}{
+		{"parent without browser", "tech-discoverer", false},
+		{"parent with browser", "builder-general", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newSpawnEnv(t, tt.parentRole)
+			e.sp.act = e.answer(t, "Done.\n", "0")
+			if _, err := Spawn(t.Context(), e.repo, "demo", "tech-discoverer", "builder-general", "Check the page", e.d); err != nil {
+				t.Fatal(err)
+			}
+			if len(e.sp.started) != 1 {
+				t.Fatalf("started %d children, want 1", len(e.sp.started))
+			}
+			if got := strings.Contains(e.sp.started[0].Command, "--mcp-config"); got != tt.browser {
+				t.Errorf("browser = %v, want %v:\n%s", got, tt.browser, e.sp.started[0].Command)
+			}
+		})
+	}
+}
+
 func TestSpawnCapWaits(t *testing.T) {
 	e := newSpawnEnv(t, "tech-discoverer")
 	if err := os.WriteFile(filepath.Join(e.repo, ".factory.json"), []byte(`{"maxSubagents": 1}`), 0o600); err != nil {

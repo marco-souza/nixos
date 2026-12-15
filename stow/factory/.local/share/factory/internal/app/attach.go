@@ -47,7 +47,13 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 		return AttachResult{}, err
 	}
 	paths := job.NewPaths(repo, id)
-	rec, ok := job.LatestAgentRecord(paths, func(a job.AgentRecord) bool { return window == "" || a.Window == window })
+	// Without a window, the newest top-level agent: a subagent only by name.
+	rec, ok := job.LatestAgentRecord(paths, func(a job.AgentRecord) bool {
+		if window == "" {
+			return a.Parent == ""
+		}
+		return a.Window == window
+	})
 	switch {
 	case !ok && window == "":
 		return AttachResult{}, &machine.CommandError{Msg: fmt.Sprintf("%s has no agent to attach to", id)}

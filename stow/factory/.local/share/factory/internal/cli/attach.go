@@ -11,7 +11,7 @@ func newAttachCmd() *cobra.Command {
 	var tty bool
 	cmd := &cobra.Command{
 		Use:     "attach <id> [<window>] [--tty]",
-		Short:   "Take over an agent's session (default: the latest); quit to hand it back",
+		Short:   "Take over an agent's session (default: the latest, not a subagent); quit to hand it back",
 		Example: "  factory attach " + example + " builder-general-2",
 		Args:    cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {

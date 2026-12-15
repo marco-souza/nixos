@@ -26,8 +26,8 @@ const spawnPoll = 2 * time.Second
 
 // Spawn runs a subagent of role for the agent in window parent, waits for it
 // and returns its output. The child runs on the job's harness, in the
-// parent's working directory, with the tools both roles have. It never
-// writes job.json: the driver owns it.
+// parent's working directory, with the tools and browser both roles have. It
+// never writes job.json: the driver owns it.
 func Spawn(ctx context.Context, repo, id, parent, role, task string, d deps.Deps) (string, error) {
 	switch {
 	case parent == "":
@@ -55,7 +55,9 @@ func Spawn(ctx context.Context, repo, id, parent, role, task string, d deps.Deps
 	if err != nil {
 		return "", err
 	}
+	// A child never gets more than its parent.
 	r.Tools = slices.DeleteFunc(slices.Clone(r.Tools), func(t harness.Tool) bool { return !slices.Contains(parentRole.Tools, t) })
+	r.Browser = r.Browser && parentRole.Browser
 	cfg, err := config.Load(repo)
 	if err != nil {
 		return "", err

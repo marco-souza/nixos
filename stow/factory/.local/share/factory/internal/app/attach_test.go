@@ -421,3 +421,36 @@ func TestAttachNoSession(t *testing.T) {
 		})
 	}
 }
+
+// Without a window, attach takes the newest top-level agent, never a
+// subagent; a subagent is attached by naming its window.
+func TestAttachSkipsSubagentsByDefault(t *testing.T) {
+	tests := []struct{ name, window, want string }{
+		{"no window", "", "builder-general-2"},
+		{"the child's window", "builder-general-2.helper-1", "builder-general-2.helper-1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newAttachEnv(t, "")
+			child := e.rec
+			child.Base, child.Window, child.Role, child.Parent = "builder-general-2.helper-1", "builder-general-2.helper-1", "helper", "builder-general-2"
+			child.Done = filepath.Join(e.paths.DoneDir, child.Base)
+			child.Script = filepath.Join(e.paths.RunDir, child.Base+".sh")
+			if err := job.SaveAgentRecord(e.paths.AgentRecord(child.Base), child); err != nil {
+				t.Fatal(err)
+			}
+			// The child is the newest record.
+			future := time.Now().Add(time.Hour)
+			if err := os.Chtimes(e.paths.AgentRecord(child.Base), future, future); err != nil {
+				t.Fatal(err)
+			}
+			res, err := Attach(t.Context(), e.repo, "demo", tt.window, e.d, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Window != tt.want {
+				t.Errorf("attached to %q, want %q", res.Window, tt.want)
+			}
+		})
+	}
+}
