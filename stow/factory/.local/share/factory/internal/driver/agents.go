@@ -188,7 +188,7 @@ func (r *run) spawn(ctx context.Context, specs []agentSpec) ([]agentResult, erro
 			r.note(note)
 			continue
 		}
-		a, err := r.startAgent(ctx, s)
+		a, err := r.startAgent(ctx, s, true)
 		if err != nil {
 			r.stopStarted(first)
 			return nil, err
@@ -221,7 +221,7 @@ func (r *run) settle(ctx context.Context, s agentSpec, skipped *agentResult, a *
 		}
 	}
 	if !res.OK {
-		again, err := r.startAgent(ctx, s)
+		again, err := r.startAgent(ctx, s, false)
 		if err != nil {
 			return res, err
 		}
@@ -276,7 +276,26 @@ func nextAttempt(runDir, role string) (int, error) {
 	return n + 1, nil
 }
 
-func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
+// resumable is the last session of role the driver started, when an unblock
+// asks for a resume: a record of the role, not a child's, with a session.
+func (r *run) resumable(role string) (job.AgentRecord, bool) {
+	if r.snapshot().ResumeWith == "" {
+		return job.AgentRecord{}, false
+	}
+	return job.LatestAgentRecord(r.paths, func(a job.AgentRecord) bool {
+		return a.Role == role && a.Parent == "" && a.SessionID != ""
+	})
+}
+
+// resumePrompt is the task of a resumed agent.
+func resumePrompt(decision, output string) string {
+	return "The human settled what stopped you. Their decision is in `" + decision +
+		"`. Read it, finish your task, and rewrite your Output file: `" + output + "`."
+}
+
+// startAgent starts one attempt of s. mayResume lets it resume the role's
+// last session when the job asks for it; otherwise the run is fresh.
+func (r *run) startAgent(ctx context.Context, s agentSpec, mayResume bool) (*attempt, error) {
 	role, err := harness.LoadRole(r.deps.Roles, s.Role)
 	if err != nil {
 		return nil, err
@@ -296,15 +315,27 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(paths.RunDir, s.Role+"-"+strconv.Itoa(n))
+	name := s.Role + "-" + strconv.Itoa(n)
+	base := filepath.Join(paths.RunDir, name)
 	files := harness.Files{System: base + ".system.md", Task: base + ".task.md", Harness: h.Harness}
 	if err := os.WriteFile(files.System, []byte(role.Body+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	inputs := uniq(append(slices.Clone(s.Inputs), j.Decisions...))
-	prompt := harness.TaskPrompt(harness.TaskContext{
-		Job: j, Paths: paths, Assignment: s.Assignment, Output: s.Output, Inputs: inputs, Target: s.Target,
-	})
+	var prompt string
+	last, resume := job.AgentRecord{}, false
+	if mayResume {
+		last, resume = r.resumable(s.Role)
+	}
+	if resume {
+		files.SessionID = last.SessionID
+		prompt = resumePrompt(j.ResumeWith, s.Output)
+	} else {
+		files.SessionID = harness.NewSessionID()
+		inputs := uniq(append(slices.Clone(s.Inputs), j.Decisions...))
+		prompt = harness.TaskPrompt(harness.TaskContext{
+			Job: j, Paths: paths, Assignment: s.Assignment, Output: s.Output, Inputs: inputs, Target: s.Target,
+		})
+	}
 	if err := os.WriteFile(files.Task, []byte(prompt+"\n"), 0o600); err != nil {
 		return nil, err
 	}
@@ -313,10 +344,14 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 	if n > 1 {
 		window = s.Role + "-" + strconv.Itoa(n)
 	}
+	build := harness.Command
+	if resume {
+		build = harness.ResumeCommand
+	}
 	var command string
 	if r.deps.CommandFor != nil {
 		command = r.deps.CommandFor(s.Role, files)
-	} else if command, err = harness.Command(role, h, files, paths.JobDir); err != nil {
+	} else if command, err = build(role, h, files, paths.JobDir); err != nil {
 		return nil, err
 	}
 	req := proc.SpawnRequest{
@@ -325,18 +360,31 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 		Cwd:        j.Worktree,
 		Command:    command,
 		ScriptFile: base + ".sh",
-		LogFile:    filepath.Join(paths.LogsDir, s.Role+"-"+strconv.Itoa(n)+".log"),
-		DoneFile:   filepath.Join(paths.DoneDir, s.Role+"-"+strconv.Itoa(n)),
+		LogFile:    filepath.Join(paths.LogsDir, name+".log"),
+		DoneFile:   filepath.Join(paths.DoneDir, name),
 		Tail:       string(h.Harness),
+		Env:        map[string]string{"FACTORY_JOB": j.ID, "FACTORY_WINDOW": window, "FACTORY_REPO": r.repo},
+	}
+	if err := job.SaveAgentRecord(paths.AgentRecord(name), job.AgentRecord{
+		Base: name, Window: window, Role: s.Role, SessionID: files.SessionID,
+		Harness: string(h.Harness), Kind: string(s.Kind), Output: s.Output,
+		System: files.System, Task: files.Task, Script: req.ScriptFile, Log: req.LogFile, Done: req.DoneFile,
+		Cwd: req.Cwd,
+	}); err != nil {
+		return nil, err
 	}
 	if err := r.update(func(j *job.Job) { j.Running = append(j.Running, window) }); err != nil {
 		return nil, err
 	}
-	model := ""
-	if h.Model != "" {
-		model = " " + h.Model
+	if resume {
+		r.note(fmt.Sprintf("resume %s (%s)", window, h.Harness))
+	} else {
+		model := ""
+		if h.Model != "" {
+			model = " " + h.Model
+		}
+		r.note(fmt.Sprintf("start %s (%s%s)", window, h.Harness, model))
 	}
-	r.note(fmt.Sprintf("start %s (%s%s)", window, h.Harness, model))
 	// Before start: an inline spawner returns only when the agent is done.
 	stopBeat := r.heartbeat(window, req.LogFile, h.Harness)
 	if err := r.deps.Spawner.Start(ctx, req); err != nil {

@@ -91,6 +91,8 @@ func Route(in job.Job, o Outcome, lim Limits, now time.Time) (job.Job, error) {
 		return job.Job{}, fmt.Errorf("outcome for %s but %s is in %s", o.Stage, in.ID, in.Stage)
 	}
 	j := in.Clone()
+	// A resume is for the stage visit the unblock started; its outcome ends it.
+	j.ResumeWith = ""
 	if err := route(&j, o, lim); err != nil {
 		return job.Job{}, err
 	}
@@ -345,6 +347,8 @@ func command(j *job.Job, c Command) error {
 			return err
 		}
 		j.Decisions = append(j.Decisions, c.File)
+		// The stuck agents resume their sessions with the decision.
+		j.ResumeWith = c.File
 	case CmdDiscard:
 		if stage == job.StageDiscarded {
 			return cmdErr("nothing to discard: %s is already discarded", id)

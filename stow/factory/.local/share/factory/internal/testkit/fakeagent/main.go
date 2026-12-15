@@ -50,7 +50,7 @@ func run(role, taskFile, scenarioFile string) error {
 		return err
 	}
 	a := &agent{role: role, taskFile: taskFile, scenarioFile: scenarioFile, task: string(task), sc: sc}
-	output, err := a.field("Output")
+	output, err := a.output()
 	if err != nil {
 		return err
 	}
@@ -93,6 +93,17 @@ func run(role, taskFile, scenarioFile string) error {
 	}
 	fmt.Printf("fake %s: wrote %s\n", role, output)
 	return nil
+}
+
+// resumed is the Output file in the task of a resumed agent.
+var resumed = regexp.MustCompile("rewrite your Output file: `([^`]+)`")
+
+// output is the file the agent writes; a resumed agent's task names it too.
+func (a *agent) output() (string, error) {
+	if m := resumed.FindStringSubmatch(a.task); m != nil {
+		return m[1], nil
+	}
+	return a.field("Output")
 }
 
 // field is the value of a `Name: value` line of the task.

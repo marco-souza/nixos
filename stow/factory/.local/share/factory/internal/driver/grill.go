@@ -88,7 +88,8 @@ func GrillTurn(ctx context.Context, repo, id string, d deps.Deps, answer *string
 		Assignment: "One turn of the grill. Question file: " + questionFile,
 		Inputs:     inputs,
 	}
-	a, err := r.startAgent(ctx, spec)
+	// Every grill turn is fresh: it answers its own question file.
+	a, err := r.startAgent(ctx, spec, false)
 	if err != nil {
 		return GrillResult{}, err
 	}

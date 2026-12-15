@@ -656,6 +656,10 @@ func TestPerJobBaseDeliverableAccessUnblockArchive(t *testing.T) {
 		eq(t, "run", w.run(), driver.Waiting)
 		stateIs(t, w.load(), job.StageHumanReview, job.WaitHumanReview)
 		contains(t, "reporter-2", w.task("reporter-2"), w.paths.Decision(1))
+		// The blocked reporter's session resumes and finishes; no fresh retry.
+		logs := strings.Join(w.logs, "\n")
+		contains(t, "logs", logs, "resume reporter-2 (claude)")
+		contains(t, "logs", logs, "reporter-2: READY")
 		eq(t, "last note", w.notes[len(w.notes)-1], "Read the report: .factory/jobs/"+w.id+"/report.md")
 
 		w.approve()

@@ -596,3 +596,27 @@ func TestWaits(t *testing.T) {
 		}
 	})
 }
+
+func TestUnblockSetsResumeWith(t *testing.T) {
+	j := applyOK(t, inTrip(in(job.StageNeedsHuman), func(j *job.Job) {
+		j.WaitingFor, j.ResumeStage = job.WaitFailure, job.StageBuild
+	}), Command{Kind: CmdUnblock, File: "/decision-1.md"})
+	match(t, j, map[string]any{"stage": "build", "resumeWith": "/decision-1.md"})
+}
+
+func TestRouteClearsResumeWith(t *testing.T) {
+	resuming := func(j *job.Job) { j.ResumeWith = "/decision-1.md" }
+	cases := []struct {
+		name string
+		in   job.Job
+		o    Outcome
+	}{
+		{"done", inTrip(in(job.StageBuild), resuming), done(job.StageBuild)},
+		{"failed", inTrip(in(job.StageBuild), resuming), Outcome{Kind: OutcomeFailed, Stage: job.StageBuild, Reason: "boom"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			match(t, routeOK(t, c.in, c.o), map[string]any{"resumeWith": nada})
+		})
+	}
+}

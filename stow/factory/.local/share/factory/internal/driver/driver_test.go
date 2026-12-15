@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,9 +14,12 @@ import (
 	"testing"
 	"time"
 
+	factory "github.com/marco-souza/nixos/stow/factory"
 	"github.com/marco-souza/nixos/stow/factory/internal/config"
 	"github.com/marco-souza/nixos/stow/factory/internal/deps"
 	"github.com/marco-souza/nixos/stow/factory/internal/git"
+	"github.com/marco-souza/nixos/stow/factory/internal/handoff"
+	"github.com/marco-souza/nixos/stow/factory/internal/harness"
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
 	"github.com/marco-souza/nixos/stow/factory/internal/machine"
 	"github.com/marco-souza/nixos/stow/factory/internal/proc"
@@ -246,5 +251,224 @@ func TestStopLogsFullReason(t *testing.T) {
 	act := detail(machine.Outcome{Kind: machine.OutcomeFailed, Reason: reason}, r.snapshot())
 	if strings.Contains(act, "tail line") || !strings.Contains(act, "git push failed") {
 		t.Errorf("activity detail = %q, want the summary line only", act)
+	}
+}
+
+// agentSpawner runs each agent in the test: it writes the run script, calls
+// act with the request and the attempt's task text, and writes act's exit
+// code to the done file.
+type agentSpawner struct {
+	proc.InlineSpawner
+	act func(req proc.SpawnRequest, task string) int
+}
+
+func (s agentSpawner) Start(_ context.Context, req proc.SpawnRequest) error {
+	if _, err := proc.WriteRunScript("factory", req); err != nil {
+		return err
+	}
+	task, err := os.ReadFile(strings.TrimSuffix(req.ScriptFile, ".sh") + ".task.md")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(req.DoneFile, []byte(strconv.Itoa(s.act(req, string(task)))+"\n"), 0o600)
+}
+
+// newAgentRun is a test run in the build stage whose agents are act.
+func newAgentRun(t *testing.T, act func(req proc.SpawnRequest, task string) int) *run {
+	t.Helper()
+	r := newTestRun(t, &fakeRunner{})
+	r.job.Stage = job.StageBuild
+	r.job.Worktree = t.TempDir()
+	r.deps.Roles = factory.Roles
+	r.deps.Spawner = agentSpawner{act: act}
+	r.deps.Sleep = func(context.Context, time.Duration) error { return nil }
+	r.deps.CommandFor = func(string, harness.Files) string { return "true" }
+	return r
+}
+
+// builderSpec writes nothing itself: the agent writes "ok" to its output to pass.
+func builderSpec(r *run) agentSpec {
+	return agentSpec{
+		Role:   "builder-general",
+		Kind:   handoff.Build,
+		Output: filepath.Join(r.paths.JobDir, "build.md"),
+		Check: func(text string) handoff.Check {
+			return handoff.Check{OK: strings.TrimSpace(text) == "ok", Problem: "not ok"}
+		},
+		NoResume: true,
+	}
+}
+
+func writeOK(t *testing.T, file string) {
+	t.Helper()
+	if err := os.WriteFile(file, []byte("ok\n"), 0o600); err != nil {
+		t.Error(err)
+	}
+}
+
+func loadRecord(t *testing.T, r *run, base string) job.AgentRecord {
+	t.Helper()
+	a, err := job.LoadAgentRecord(r.paths.AgentRecord(base))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func activity(t *testing.T, r *run) string {
+	t.Helper()
+	data, err := os.ReadFile(r.paths.ActivityLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+
+func TestStartAgentWritesRecordAndEnv(t *testing.T) {
+	var r *run
+	r = newAgentRun(t, func(proc.SpawnRequest, string) int {
+		writeOK(t, builderSpec(r).Output)
+		return 0
+	})
+	s := builderSpec(r)
+	if _, err := r.spawn(t.Context(), []agentSpec{s}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadRecord(t, r, "builder-general-1")
+	if !uuidRE.MatchString(got.SessionID) {
+		t.Errorf("session ID = %q, want a UUID", got.SessionID)
+	}
+	base := filepath.Join(r.paths.RunDir, "builder-general-1")
+	want := job.AgentRecord{
+		Base: "builder-general-1", Window: "builder-general", Role: "builder-general", SessionID: got.SessionID,
+		Harness: "claude", Kind: "build", Output: s.Output,
+		System: base + ".system.md", Task: base + ".task.md", Script: base + ".sh",
+		Log:  filepath.Join(r.paths.LogsDir, "builder-general-1.log"),
+		Done: filepath.Join(r.paths.DoneDir, "builder-general-1"),
+		Cwd:  r.job.Worktree,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("record =\n %+v\nwant\n %+v", got, want)
+	}
+	script, err := os.ReadFile(base + ".sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{
+		"export FACTORY_JOB='j1'",
+		"export FACTORY_REPO='" + r.repo + "'",
+		"export FACTORY_WINDOW='builder-general'",
+	} {
+		if !strings.Contains(string(script), line+"\n") {
+			t.Errorf("run script lacks %q:\n%s", line, script)
+		}
+	}
+}
+
+// failThenUnblock runs a build whose agent fails both attempts, then routes
+// the failure and applies an unblock with a decision file.
+func failThenUnblock(t *testing.T, r *run) (decision string) {
+	t.Helper()
+	res, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res[0].OK {
+		t.Fatal("the first visit passed, want a failure")
+	}
+	decision = filepath.Join(r.paths.JobDir, "decision-1.md")
+	j, err := machine.Route(r.snapshot(), machine.Outcome{Kind: machine.OutcomeFailed, Stage: job.StageBuild, Reason: "blocked"}, r.limits(), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, err = machine.Apply(j, machine.Command{Kind: machine.CmdUnblock, File: decision}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.update(func(cur *job.Job) { *cur = j }); err != nil {
+		t.Fatal(err)
+	}
+	return decision
+}
+
+func TestUnblockResumesLastSession(t *testing.T) {
+	var r *run
+	r = newAgentRun(t, func(_ proc.SpawnRequest, task string) int {
+		if !strings.Contains(task, "decision-1.md") {
+			return 1
+		}
+		writeOK(t, builderSpec(r).Output)
+		return 0
+	})
+	decision := failThenUnblock(t, r)
+	last := loadRecord(t, r, "builder-general-2")
+
+	res, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res[0].OK {
+		t.Fatalf("resumed agent failed: %s", res[0].Problem)
+	}
+	got := loadRecord(t, r, "builder-general-3")
+	if got.SessionID != last.SessionID {
+		t.Errorf("session ID = %q, want the last one, %q", got.SessionID, last.SessionID)
+	}
+	task, err := os.ReadFile(got.Task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "The human settled what stopped you. Their decision is in `" + decision +
+		"`. Read it, finish your task, and rewrite your Output file: `" + builderSpec(r).Output + "`."
+	if !strings.Contains(string(task), want) {
+		t.Errorf("task = %q, want it to contain %q", task, want)
+	}
+	if log := activity(t, r); !strings.Contains(log, "resume builder-general-3 (claude)") {
+		t.Errorf("activity log lacks the resume:\n%s", log)
+	}
+}
+
+func TestRetryAfterResumeRunsFresh(t *testing.T) {
+	r := newAgentRun(t, func(proc.SpawnRequest, string) int { return 1 })
+	failThenUnblock(t, r)
+	if _, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)}); err != nil {
+		t.Fatal(err)
+	}
+	resumed, retry := loadRecord(t, r, "builder-general-3"), loadRecord(t, r, "builder-general-4")
+	if retry.SessionID == resumed.SessionID || !uuidRE.MatchString(retry.SessionID) {
+		t.Errorf("retry session ID = %q, want a new one (resumed %q)", retry.SessionID, resumed.SessionID)
+	}
+	if log := activity(t, r); !strings.Contains(log, "start builder-general-4 (claude") {
+		t.Errorf("the retry did not start fresh:\n%s", log)
+	}
+}
+
+func TestResumeWithoutRecordRunsFresh(t *testing.T) {
+	var r *run
+	r = newAgentRun(t, func(proc.SpawnRequest, string) int {
+		writeOK(t, builderSpec(r).Output)
+		return 0
+	})
+	r.job.ResumeWith = filepath.Join(r.paths.JobDir, "decision-1.md")
+	// Neither a child's record nor one without a session can be resumed.
+	for _, a := range []job.AgentRecord{
+		{Base: "child", Role: "builder-general", Parent: "builder-general", SessionID: "s-child"},
+		{Base: "nosession", Role: "builder-general"},
+	} {
+		if err := job.SaveAgentRecord(r.paths.AgentRecord(a.Base), a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadRecord(t, r, "builder-general-1")
+	if !uuidRE.MatchString(got.SessionID) {
+		t.Errorf("session ID = %q, want a new UUID", got.SessionID)
+	}
+	log := activity(t, r)
+	if strings.Contains(log, "resume") || !strings.Contains(log, "start builder-general (claude") {
+		t.Errorf("want a fresh start:\n%s", log)
 	}
 }
