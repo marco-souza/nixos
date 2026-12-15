@@ -206,17 +206,27 @@ func (r *rex) windowNew(f flags) int {
 	return 0
 }
 
+// target is the block id, as the session -s names it. Like rex, a block is
+// only found from its own session.
+func (r *rex) target(id, session string) (block, bool) {
+	b, ok := r.present(id)
+	if !ok || b.Session != session {
+		fmt.Fprintf(os.Stderr, "block target %q not found\n", id)
+		return block{}, false
+	}
+	return b, true
+}
+
 func (r *rex) split(f flags) int {
-	parent, ok := r.readBlock(f.val["-b"])
+	parent, ok := r.target(f.val["-b"], f.val["-s"])
 	if !ok {
-		fmt.Fprintln(os.Stderr, "fakerex: block not found:", f.val["-b"])
 		return notFound
 	}
 	b, err := r.start(parent.Session, f, f.bool["--keep-open"])
 	if err != nil {
 		fail(err)
 	}
-	printJSON(map[string]any{"block_ids": []string{b}})
+	printJSON(map[string]any{"anchor_id": f.val["-b"], "block_ids": []string{b}, "split_ids": []string{"split:" + b}, "revision": 2})
 	return 0
 }
 
@@ -249,8 +259,7 @@ func (r *rex) blockInspect(f flags) int {
 	if len(f.pos) == 0 {
 		return 2
 	}
-	if _, ok := r.present(f.pos[0]); !ok {
-		fmt.Fprintln(os.Stderr, "fakerex: block not found:", f.pos[0])
+	if _, ok := r.target(f.pos[0], f.val["-s"]); !ok {
 		return notFound
 	}
 	printJSON(map[string]any{"block_id": f.pos[0]})
@@ -268,8 +277,7 @@ func (r *rex) blockClose(f flags) int {
 	if len(f.pos) == 0 {
 		return 2
 	}
-	if _, ok := r.present(f.pos[0]); !ok {
-		fmt.Fprintln(os.Stderr, "fakerex: block not found:", f.pos[0])
+	if _, ok := r.target(f.pos[0], f.val["-s"]); !ok {
 		return notFound
 	}
 	r.closeBlock(f.pos[0])

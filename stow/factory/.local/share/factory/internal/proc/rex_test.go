@@ -158,7 +158,7 @@ func TestRexStartChildSplits(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
-		"rex", "split", "-b", "block:5", "--split=below", "--focus=false", "--keep-open", "-c", p.JobDir,
+		"rex", "split", "-s", "s1", "-b", "block:5", "--split=below", "--focus=false", "--keep-open", "-c", p.JobDir,
 		"--label", "builder-child", "--json", "--", "bash", req.ScriptFile,
 	}
 	if got := rr.find("split "); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
@@ -197,6 +197,9 @@ func TestRexStartInteractive(t *testing.T) {
 
 func TestRexIsAlive(t *testing.T) {
 	s, rr, p := rexSetup(t, nil)
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	done := filepath.Join(p.DoneDir, "a")
 	if err := s.writeBlock("j", "a", blockRef{Block: "block:1", Done: done}); err != nil {
 		t.Fatal(err)
@@ -204,7 +207,7 @@ func TestRexIsAlive(t *testing.T) {
 	if !s.IsAlive("j", "a") {
 		t.Error("block exists, no done file: want alive")
 	}
-	if got := rr.find("block inspect block:1 --json"); len(got) != 1 {
+	if got := rr.find("block inspect -s s1 block:1 --json"); len(got) != 1 {
 		t.Errorf("calls = %q", rr.calls)
 	}
 	if err := os.WriteFile(done, []byte("0\n"), 0o600); err != nil {
@@ -223,15 +226,29 @@ func TestRexIsAlive(t *testing.T) {
 	if s.IsAlive("j", "missing") {
 		t.Error("no block file: want not alive")
 	}
+	rr.answers, rr.calls = nil, nil
+	if err := os.Remove(p.RexSession()); err != nil {
+		t.Fatal(err)
+	}
+	if s.IsAlive("j", "a") || len(rr.calls) != 0 {
+		t.Errorf("no rex.session: want not alive without calling rex, calls = %q", rr.calls)
+	}
+	s.Kill("j", "a")
+	if len(rr.calls) != 0 {
+		t.Errorf("no rex.session: Kill called rex: %q", rr.calls)
+	}
 }
 
 func TestRexKillRemovesBlockFile(t *testing.T) {
 	s, rr, p := rexSetup(t, nil)
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.writeBlock("j", "a", blockRef{Block: "block:1"}); err != nil {
 		t.Fatal(err)
 	}
 	s.Kill("j", "a")
-	if len(rr.find("block close block:1")) != 1 {
+	if len(rr.find("block close -s s1 block:1")) != 1 {
 		t.Errorf("calls = %q", rr.calls)
 	}
 	if _, err := os.Stat(filepath.Join(p.RunDir, "a.block")); !os.IsNotExist(err) {
@@ -241,13 +258,16 @@ func TestRexKillRemovesBlockFile(t *testing.T) {
 
 func TestRexKillAgentsSkipsDriver(t *testing.T) {
 	s, rr, p := rexSetup(t, nil)
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for w, b := range map[string]string{"driver": "block:0", "a": "block:1", "b": "block:2"} {
 		if err := s.writeBlock("j", w, blockRef{Block: b}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	s.KillAgents("j")
-	if len(rr.find("block close block:1")) != 1 || len(rr.find("block close block:2")) != 1 || len(rr.find("block close block:0")) != 0 {
+	if len(rr.find("block close -s s1 block:1")) != 1 || len(rr.find("block close -s s1 block:2")) != 1 || len(rr.find("block close block:0")) != 0 {
 		t.Errorf("calls = %q", rr.calls)
 	}
 	if _, err := os.Stat(filepath.Join(p.RunDir, "driver.block")); err != nil {
@@ -295,7 +315,7 @@ func TestRespawnDriverReplacesOldAndPlaceholder(t *testing.T) {
 	if err := s.RespawnDriver("j", p.JobDir, "factory run j"); err != nil {
 		t.Fatal(err)
 	}
-	if len(rr.find("block close block:3")) != 1 {
+	if len(rr.find("block close -s s1 block:3")) != 1 {
 		t.Errorf("old driver not closed: %q", rr.calls)
 	}
 
@@ -306,7 +326,7 @@ func TestRespawnDriverReplacesOldAndPlaceholder(t *testing.T) {
 	if err := s.RespawnDriver("j", p.JobDir, "factory run j"); err != nil {
 		t.Fatal(err)
 	}
-	if len(rr.calls) < 3 || rr.calls[len(rr.calls)-1][1] != "block" || rr.calls[len(rr.calls)-1][3] != "block:0" {
+	if len(rr.calls) < 3 || rr.calls[len(rr.calls)-1][1] != "block" || rr.calls[len(rr.calls)-1][5] != "block:0" {
 		t.Errorf("placeholder not closed after the new driver opened: %q", rr.calls)
 	}
 }
@@ -371,4 +391,50 @@ func TestFakeRexLifecycle(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(state, "calls.log")); !strings.Contains(string(b), "window new -s session-1 quick") {
 		t.Errorf("calls.log = %s", b)
 	}
+}
+
+func TestFakeRexBlockCommandsNeedTheirSession(t *testing.T) {
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	build := exec.Command("go", "build", "-o", filepath.Join(bin, "rex"), "./internal/testkit/fakerex") //nolint:noctx // test setup
+	build.Dir = filepath.Join(root, "..", "..")
+	if msg, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build fakerex: %v\n%s", err, msg)
+	}
+	t.Setenv("FAKEREX_DIR", t.TempDir())
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	rex := func(args ...string) Result {
+		t.Helper()
+		r, err := RealRunner{}.Run(context.Background(), append([]string{"rex"}, args...), Opts{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	r := rex("new", "x", "-c", t.TempDir(), "--window", "driver", "--json", "--", "sleep", "30")
+	var c created
+	if err := json.Unmarshal([]byte(r.Stdout), &c); err != nil {
+		t.Fatal(err)
+	}
+	sid, blk := c.SessionID, c.InitialWindows[0].BlockIDs[0]
+	for _, args := range [][]string{
+		{"block", "inspect", blk, "--json"},
+		{"block", "inspect", "-s", "other", blk, "--json"},
+		{"block", "close", blk},
+		{"split", "-b", blk, "--json", "--", "true"},
+	} {
+		if r := rex(args...); r.Code != 3 || !strings.Contains(r.Stderr, `block target "`+blk+`" not found`) {
+			t.Errorf("rex %v: code %d, stderr %q", args, r.Code, r.Stderr)
+		}
+	}
+	if r := rex("block", "inspect", "-s", sid, blk, "--json"); r.Code != 0 {
+		t.Errorf("inspect with its session: %+v", r)
+	}
+	if r := rex("block", "close", "-s", sid, blk); r.Code != 0 {
+		t.Errorf("close with its session: %+v", r)
+	}
+	rex("kill", sid)
 }

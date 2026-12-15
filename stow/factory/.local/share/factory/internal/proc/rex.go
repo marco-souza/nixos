@@ -91,6 +91,15 @@ func (s RexSpawner) ok(ctx context.Context, args ...string) bool {
 	return err == nil && r.Code == 0
 }
 
+// session is the job's recorded rex session, without checking it exists. The
+// block commands need it as -s: rex only finds a block in the caller's own
+// session otherwise, and factory commands run from any terminal.
+func (s RexSpawner) session(jobID string) (string, bool) {
+	b, err := os.ReadFile(s.paths(jobID).RexSession())
+	sid := strings.TrimSpace(string(b))
+	return sid, err == nil && sid != ""
+}
+
 // ensureSession returns the job's rex session, creating it when there is no
 // session file or its session is gone. A new session starts with a
 // placeholder driver tab, which RespawnDriver replaces.
@@ -150,7 +159,7 @@ func (s RexSpawner) Start(ctx context.Context, req SpawnRequest) error {
 	}
 	var args []string
 	if parent, ok := s.readBlock(req.JobID, req.Parent); ok && req.Parent != "" {
-		args = []string{"split", "-b", parent.Block, "--split=below", focus}
+		args = []string{"split", "-s", sid, "-b", parent.Block, "--split=below", focus}
 		args = append(args, keep...)
 		args = append(args, "-c", req.Cwd, "--label", req.Window, "--json")
 	} else {
@@ -176,7 +185,8 @@ func (s RexSpawner) IsAlive(jobID, window string) bool {
 			return false
 		}
 	}
-	return s.ok(context.Background(), "block", "inspect", ref.Block, "--json")
+	sid, ok := s.session(jobID)
+	return ok && s.ok(context.Background(), "block", "inspect", "-s", sid, ref.Block, "--json")
 }
 
 // Kill implements Spawner.
@@ -185,8 +195,12 @@ func (s RexSpawner) Kill(jobID, window string) {
 	if !ok {
 		return
 	}
+	sid, ok := s.session(jobID)
+	if !ok {
+		return
+	}
 	// A block that is gone already is fine.
-	_ = s.ok(context.Background(), "block", "close", ref.Block)
+	_ = s.ok(context.Background(), "block", "close", "-s", sid, ref.Block)
 	_ = os.Remove(s.blockFile(jobID, window))
 }
 
@@ -221,7 +235,7 @@ func (s RexSpawner) RespawnDriver(jobID, cwd, driverCmd string) error {
 	// A placeholder is the session's only window, so closing it first could
 	// end the session; a real driver goes first so two never run together.
 	if closeOld && !old.Placeholder {
-		_ = s.ok(ctx, "block", "close", old.Block)
+		_ = s.ok(ctx, "block", "close", "-s", sid, old.Block)
 	}
 	block, err := s.open(ctx, "window", "new", "-s", sid, driverName, "-c", cwd, "--focus=false", "--json",
 		"--", "bash", "-c", driverCmd+" 2>&1 | tee -a "+Shq(filepath.Join(p.LogsDir, "driver.log")))
@@ -229,7 +243,7 @@ func (s RexSpawner) RespawnDriver(jobID, cwd, driverCmd string) error {
 		return err
 	}
 	if closeOld && old.Placeholder {
-		_ = s.ok(ctx, "block", "close", old.Block)
+		_ = s.ok(ctx, "block", "close", "-s", sid, old.Block)
 	}
 	return s.writeBlock(jobID, driverName, blockRef{Block: block})
 }
