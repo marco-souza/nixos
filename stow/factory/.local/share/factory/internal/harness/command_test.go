@@ -3,6 +3,7 @@ package harness
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -154,4 +155,149 @@ func TestCommandResetsLooseMode(t *testing.T) {
 	}
 	command(t, role(true, Read), claude("m"), dir)
 	checkFile(t, file, dir, "mcpServers")
+}
+
+const sid = "0a1b2c3d-0000-4000-8000-123456789abc"
+
+func withSession(f Files) Files { f.SessionID = sid; return f }
+
+func TestCommandSessionID(t *testing.T) {
+	dir := t.TempDir()
+	f := withSession(files)
+	got, err := Command(role(false, Read, Bash, Write), claude("sonnet"), f, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "claude -p \"$(cat '/job/run/task.md')\" --append-system-prompt-file '/job/run/system.md' --model 'sonnet'" +
+		" --session-id " + sid + " --permission-mode auto --add-dir '" + dir + "'" +
+		" --allowedTools 'Read,Bash,Write' --disallowedTools 'Grep,Glob,Edit,Agent'" +
+		" --output-format stream-json --verbose"
+	if got != want {
+		t.Errorf("claude got:\n%s\nwant:\n%s", got, want)
+	}
+	got, err = Command(role(false, Read, Glob, Bash), pi("m"), f, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "pi -p --append-system-prompt '/job/run/system.md' --model 'm' --session-id " + sid +
+		" --tools 'read,find,ls,bash' --mode json \"$(cat '/job/run/task.md')\""
+	if got != want {
+		t.Errorf("pi got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestResumeCommand(t *testing.T) {
+	f := withSession(files)
+	task := `"$(cat '/job/run/task.md')"`
+	tests := []struct {
+		name string
+		role Role
+		r    Resolved
+		want func(dir string) string
+	}{
+		{"claude", role(false, Read, Bash, Write), claude("sonnet"), func(dir string) string {
+			return "claude -p " + task + " --append-system-prompt-file '/job/run/system.md' --model 'sonnet'" +
+				" --resume " + sid + " --permission-mode auto --add-dir '" + dir + "'" +
+				" --allowedTools 'Read,Bash,Write' --disallowedTools 'Grep,Glob,Edit,Agent'" +
+				" --output-format stream-json --verbose"
+		}},
+		{"claude browser", role(true, Read), claude("sonnet"), func(dir string) string {
+			mcp := filepath.Join(dir, "run", "playwright.mcp.json")
+			return "claude -p " + task + " --append-system-prompt-file '/job/run/system.md' --model 'sonnet'" +
+				" --resume " + sid + " --permission-mode auto --add-dir '" + dir + "'" +
+				" --mcp-config '" + mcp + "'" +
+				" --allowedTools '" + strings.Join(append([]string{"Read"}, PlaywrightTools...), ",") + "'" +
+				" --disallowedTools 'Grep,Glob,Bash,Edit,Write,Agent'" +
+				" --output-format stream-json --verbose"
+		}},
+		{"pi", role(false, Read, Glob, Bash), pi("m"), func(_ string) string {
+			return "pi -p --append-system-prompt '/job/run/system.md' --model 'm' --session " + sid +
+				" --tools 'read,find,ls,bash' --mode json " + task
+		}},
+		{"pi browser", role(true, Read), pi("m"), func(dir string) string {
+			ext := filepath.Join(dir, "run", "playwright.pi.js")
+			return "pi -p --append-system-prompt '/job/run/system.md' --model 'm' -e '" + ext + "' --session " + sid +
+				" --tools '" + strings.Join(append([]string{"read"}, PlaywrightTools...), ",") + "' --mode json " + task
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			got, err := ResumeCommand(tt.role, tt.r, f, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := tt.want(dir); got != want {
+				t.Errorf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestInteractiveCommand(t *testing.T) {
+	f := withSession(files)
+	dir := t.TempDir()
+	got, err := InteractiveCommand(role(false, Read, Bash, Write), claude("sonnet"), f, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "claude --resume " + sid + " --model 'sonnet' --permission-mode auto --add-dir '" + dir + "'" +
+		" --allowedTools 'Read,Bash,Write' --disallowedTools 'Grep,Glob,Edit,Agent'"
+	if got != want {
+		t.Errorf("claude got:\n%s\nwant:\n%s", got, want)
+	}
+
+	got, err = InteractiveCommand(role(true, Read), claude(""), f, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcp := filepath.Join(dir, "run", "playwright.mcp.json")
+	want = "claude --resume " + sid + " --permission-mode auto --add-dir '" + dir + "' --mcp-config '" + mcp + "'" +
+		" --allowedTools '" + strings.Join(append([]string{"Read"}, PlaywrightTools...), ",") + "'" +
+		" --disallowedTools 'Grep,Glob,Bash,Edit,Write,Agent'"
+	if got != want {
+		t.Errorf("claude browser got:\n%s\nwant:\n%s", got, want)
+	}
+
+	got, err = InteractiveCommand(role(false, Read, Glob, Bash), pi("m"), f, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want = "pi --session " + sid + " --model 'm' --tools 'read,find,ls,bash'"
+	if got != want {
+		t.Errorf("pi got:\n%s\nwant:\n%s", got, want)
+	}
+
+	got, err = InteractiveCommand(role(true, Read), pi("m"), f, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := filepath.Join(dir, "run", "playwright.pi.js")
+	want = "pi --session " + sid + " --model 'm' -e '" + ext + "' --tools '" +
+		strings.Join(append([]string{"read"}, PlaywrightTools...), ",") + "'"
+	if got != want {
+		t.Errorf("pi browser got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestResumeNeedsSession(t *testing.T) {
+	for _, h := range []Resolved{claude("m"), pi("m")} {
+		if _, err := ResumeCommand(role(false, Read), h, files, t.TempDir()); err == nil {
+			t.Errorf("%s: ResumeCommand without a session ID must fail", h.Harness)
+		}
+		if _, err := InteractiveCommand(role(false, Read), h, files, t.TempDir()); err == nil {
+			t.Errorf("%s: InteractiveCommand without a session ID must fail", h.Harness)
+		}
+	}
+}
+
+func TestNewSessionIDFormat(t *testing.T) {
+	re := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+	a, b := NewSessionID(), NewSessionID()
+	if !re.MatchString(a) || !re.MatchString(b) {
+		t.Errorf("format: %q %q", a, b)
+	}
+	if a == b {
+		t.Errorf("two IDs are equal: %q", a)
+	}
 }
