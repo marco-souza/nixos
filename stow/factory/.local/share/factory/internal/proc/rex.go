@@ -193,8 +193,16 @@ func (s RexSpawner) IsAlive(jobID, window string) bool {
 	return ok && s.ok(context.Background(), "block", "inspect", "-s", sid, ref.Block, "--json")
 }
 
-// Kill implements Spawner.
+// Kill implements Spawner. It closes the window's subagents' blocks too:
+// each child has a block of its own.
 func (s RexSpawner) Kill(jobID, window string) {
+	s.kill(jobID, window)
+	for _, child := range subagents(s.paths(jobID).RunDir, window, ".block") {
+		s.kill(jobID, child)
+	}
+}
+
+func (s RexSpawner) kill(jobID, window string) {
 	ref, ok := s.readBlock(jobID, window)
 	if !ok {
 		return
@@ -218,7 +226,7 @@ func (s RexSpawner) KillAgents(jobID string) {
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".block")
 		if ok && name != driverName {
-			s.Kill(jobID, name)
+			s.kill(jobID, name)
 		}
 	}
 }

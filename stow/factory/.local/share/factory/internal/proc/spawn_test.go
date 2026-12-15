@@ -165,3 +165,27 @@ func TestJobSpawnerMissingJobUsesProcess(t *testing.T) {
 		t.Errorf("missing job: calls = %q", rr.calls)
 	}
 }
+
+// Killing a window takes its subagents (<window>.*) with it, not a sibling
+// whose name only starts the same.
+func TestKillTakesSubagents(t *testing.T) {
+	s, p := setup(t)
+	t.Cleanup(func() { s.KillAgents("j") })
+	for _, w := range []string{"a", "a.helper-1", "a-2"} {
+		err := s.Start(context.Background(), SpawnRequest{
+			JobID: "j", Window: w, Cwd: p.JobDir, Command: "sleep 30",
+			ScriptFile: filepath.Join(p.RunDir, w+".sh"), LogFile: filepath.Join(p.LogsDir, w+".log"),
+			DoneFile: filepath.Join(p.DoneDir, w),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Kill("j", "a")
+	if !until(func() bool { return !s.IsAlive("j", "a") && !s.IsAlive("j", "a.helper-1") }) {
+		t.Fatal("a or its subagent still alive after Kill(a)")
+	}
+	if !s.IsAlive("j", "a-2") {
+		t.Error("Kill(a) took a-2")
+	}
+}

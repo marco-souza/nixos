@@ -21,12 +21,13 @@ import (
 )
 
 // childSpawner records the children it starts and runs act for each,
-// standing in for the child agent. Children are alive until killed.
+// standing in for the child agent. Children are alive unless dead says not.
 type childSpawner struct {
 	proc.InlineSpawner
 	mu      sync.Mutex
 	started []proc.SpawnRequest
 	killed  []string
+	dead    map[string]bool
 	act     func(req proc.SpawnRequest)
 }
 
@@ -40,7 +41,11 @@ func (s *childSpawner) Start(_ context.Context, req proc.SpawnRequest) error {
 	return nil
 }
 
-func (s *childSpawner) IsAlive(string, string) bool { return true }
+func (s *childSpawner) IsAlive(_, window string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.dead[window]
+}
 
 func (s *childSpawner) Kill(_, window string) {
 	s.mu.Lock()
@@ -92,13 +97,8 @@ func newSpawnEnv(t *testing.T, parentRole string) *spawnEnv {
 // answer is an act that writes text to the child's output and exits with code.
 func (e *spawnEnv) answer(t *testing.T, text string, code string) func(proc.SpawnRequest) {
 	return func(req proc.SpawnRequest) {
-		rec, err := job.LoadAgentRecord(e.paths.AgentRecord(req.Window))
-		if err != nil {
-			t.Error(err)
-			return
-		}
 		if text != "-" {
-			if err := os.WriteFile(rec.Output, []byte(text), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(e.paths.RunDir, req.Window+".out.md"), []byte(text), 0o600); err != nil {
 				t.Error(err)
 			}
 		}
@@ -366,5 +366,87 @@ func TestSpawnFailures(t *testing.T) {
 				t.Errorf("no done file after the child ended: %v", err)
 			}
 		})
+	}
+}
+
+// A child that died without its done file, its spawn gone too, never holds
+// the cap: it doesn't count, and gets a done file so it never counts again.
+func TestSpawnCapSkipsDeadChildren(t *testing.T) {
+	e := newSpawnEnv(t, "tech-discoverer")
+	if err := os.WriteFile(filepath.Join(e.repo, ".factory.json"), []byte(`{"maxSubagents": 1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dead := job.AgentRecord{
+		Base: "tech-discoverer.helper-1", Window: "tech-discoverer.helper-1", Role: "helper", Parent: "tech-discoverer",
+		Done: filepath.Join(e.paths.DoneDir, "tech-discoverer.helper-1"),
+	}
+	if err := job.SaveAgentRecord(e.paths.AgentRecord(dead.Base), dead); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.paths.RunDir, dead.Base+".task.md"), []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e.sp.dead = map[string]bool{dead.Window: true}
+	e.d.Sleep = func(context.Context, time.Duration) error { return errors.New("slept: a dead child held the cap") }
+	e.sp.act = e.answer(t, "Found it.\n", "0")
+
+	if _, err := Spawn(t.Context(), e.repo, "demo", "tech-discoverer", "helper", "Where is the router?", e.d); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.sp.started) != 1 || e.sp.started[0].Window != "tech-discoverer.helper-2" {
+		t.Errorf("started %+v, want one child tech-discoverer.helper-2", e.sp.started)
+	}
+	if code, ok := proc.ReadExitCode(dead.Done); !ok || code != 124 {
+		t.Errorf("dead child's done file = %d, %v; want 124", code, ok)
+	}
+}
+
+// A child window that vanishes without its done file ends the wait.
+func TestSpawnChildGone(t *testing.T) {
+	const window = "tech-discoverer.helper-1"
+	e := newSpawnEnv(t, "tech-discoverer")
+	e.sp.act = func(proc.SpawnRequest) {
+		e.sp.mu.Lock()
+		e.sp.dead = map[string]bool{window: true}
+		e.sp.mu.Unlock()
+	}
+	_, err := Spawn(t.Context(), e.repo, "demo", "tech-discoverer", "helper", "Where is the router?", e.d)
+	if want := window + " closed before it finished"; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if code, ok := proc.ReadExitCode(filepath.Join(e.paths.DoneDir, window)); !ok || code != 124 {
+		t.Errorf("done file = %d, %v; want 124", code, ok)
+	}
+}
+
+// A spawn stopped while it waits takes its child with it.
+func TestSpawnCancelledKillsChild(t *testing.T) {
+	const window = "tech-discoverer.helper-1"
+	e := newSpawnEnv(t, "tech-discoverer")
+	e.d.Sleep = func(context.Context, time.Duration) error { return context.Canceled }
+	_, err := Spawn(t.Context(), e.repo, "demo", "tech-discoverer", "helper", "Where is the router?", e.d)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if want := []string{window}; !reflect.DeepEqual(e.sp.killed, want) {
+		t.Errorf("killed %v, want %v", e.sp.killed, want)
+	}
+	if code, ok := proc.ReadExitCode(filepath.Join(e.paths.DoneDir, window)); !ok || code != 124 {
+		t.Errorf("done file = %d, %v; want 124", code, ok)
+	}
+}
+
+// The spawn line is logged only for a child that started.
+func TestSpawnFailedStartLogsNothing(t *testing.T) {
+	e := newSpawnEnv(t, "tech-discoverer")
+	e.d.Spawner = failingStart{&attachSpawner{}}
+	if _, err := Spawn(t.Context(), e.repo, "demo", "tech-discoverer", "helper", "Where is the router?", e.d); err == nil {
+		t.Fatal("no error from a failed start")
+	}
+	if data, _ := os.ReadFile(e.paths.ActivityLog); strings.Contains(string(data), "spawn ") {
+		t.Errorf("activity.log has a spawn line for a child that never started:\n%s", data)
+	}
+	if _, err := os.Stat(e.paths.AgentRecord("tech-discoverer.helper-1")); !os.IsNotExist(err) {
+		t.Errorf("record of a child that never started: %v", err)
 	}
 }

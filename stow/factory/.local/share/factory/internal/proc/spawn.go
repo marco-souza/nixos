@@ -101,11 +101,36 @@ func (s ProcessSpawner) Start(_ context.Context, req SpawnRequest) error {
 // IsAlive implements Spawner.
 func (s ProcessSpawner) IsAlive(jobID, window string) bool { return s.pid(jobID, window) != 0 }
 
-// Kill implements Spawner.
+// Kill implements Spawner. It takes the window's subagents too: each runs
+// in a session of its own, out of reach of the window's process group.
 func (s ProcessSpawner) Kill(jobID, window string) {
+	s.kill(jobID, window)
+	for _, child := range subagents(s.paths(jobID).RunDir, window, ".pid") {
+		s.kill(jobID, child)
+	}
+}
+
+func (s ProcessSpawner) kill(jobID, window string) {
 	if pid := s.pid(jobID, window); pid != 0 {
 		_ = syscall.Kill(-pid, syscall.SIGTERM) // gone already is fine
 	}
+}
+
+// subagents are the windows of window's subagents, <window>.*, that have a
+// file with suffix in runDir. No other window name holds a dot.
+func subagents(runDir, window, suffix string) []string {
+	entries, err := os.ReadDir(runDir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), suffix)
+		if ok && strings.HasPrefix(name, window+".") {
+			out = append(out, name)
+		}
+	}
+	return out
 }
 
 // KillAgents implements Spawner.
@@ -117,7 +142,7 @@ func (s ProcessSpawner) KillAgents(jobID string) {
 	for _, e := range entries {
 		name, ok := strings.CutSuffix(e.Name(), ".pid")
 		if ok && name != driverName {
-			s.Kill(jobID, name)
+			s.kill(jobID, name)
 		}
 	}
 }

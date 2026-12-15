@@ -259,6 +259,32 @@ func TestRexKillRemovesBlockFile(t *testing.T) {
 	}
 }
 
+// Killing a window closes its subagents' blocks (<window>.*) too, not a
+// sibling whose name only starts the same.
+func TestRexKillTakesSubagents(t *testing.T) {
+	s, rr, p := rexSetup(t, nil)
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for w, b := range map[string]string{"a": "block:1", "a.helper-1": "block:2", "a-2": "block:3"} {
+		if err := s.writeBlock("j", w, blockRef{Block: b}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Kill("j", "a")
+	for _, c := range []struct {
+		block string
+		want  int
+	}{{"block:1", 1}, {"block:2", 1}, {"block:3", 0}} {
+		if got := len(rr.find("block close -s s1 " + c.block)); got != c.want {
+			t.Errorf("closes of %s = %d, want %d; calls = %q", c.block, got, c.want, rr.calls)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(p.RunDir, "a.helper-1.block")); !os.IsNotExist(err) {
+		t.Errorf("a.helper-1.block still there: %v", err)
+	}
+}
+
 func TestRexKillAgentsSkipsDriver(t *testing.T) {
 	s, rr, p := rexSetup(t, nil)
 	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {

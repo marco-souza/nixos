@@ -66,7 +66,7 @@ func Spawn(ctx context.Context, repo, id, parent, role, task string, d deps.Deps
 	if err != nil {
 		return "", err
 	}
-	for running(paths, parent) >= cfg.MaxSubagents {
+	for running(paths, parent, func(w string) bool { return d.Spawner.IsAlive(id, w) }) >= cfg.MaxSubagents {
 		if err := d.Sleep(ctx, spawnPoll); err != nil {
 			return "", err
 		}
@@ -90,8 +90,10 @@ func spawnRole(roles fs.FS, name string) (harness.Role, error) {
 	return harness.Role{}, &machine.CommandError{Msg: "no role " + name}
 }
 
-// running counts parent's children that have a record but no done file.
-func running(paths job.Paths, parent string) int {
+// running counts parent's children that have no done file and are alive. A
+// dead one without a done file, whose spawn died with it, gets one, so it
+// never counts again.
+func running(paths job.Paths, parent string, alive func(window string) bool) int {
 	files, _ := filepath.Glob(filepath.Join(paths.RunDir, "*.agent.json"))
 	n := 0
 	for _, f := range files {
@@ -99,8 +101,13 @@ func running(paths job.Paths, parent string) int {
 		if err != nil || a.Parent != parent || a.Done == "" {
 			continue
 		}
-		if _, err := os.Stat(a.Done); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Stat(a.Done); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if alive(a.Window) {
 			n++
+		} else {
+			markDone(a.Done)
 		}
 	}
 	return n
@@ -127,8 +134,8 @@ func reserveTask(runDir, parent, role string, prompt func(base string) string) (
 	}
 }
 
-// startChild writes the child's prompt files and record and starts it,
-// splitting the parent's window where the spawner can.
+// startChild writes the child's prompt files, starts it and writes its
+// record, splitting the parent's window where the spawner can.
 func startChild(ctx context.Context, repo string, j job.Job, paths job.Paths, from job.AgentRecord, r harness.Role, h harness.Resolved, task string, d deps.Deps) (job.AgentRecord, error) {
 	for _, dir := range []string{paths.RunDir, paths.LogsDir, paths.DoneDir} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -171,15 +178,16 @@ func startChild(ctx context.Context, repo string, j job.Job, paths job.Paths, fr
 		Parent:     from.Window,
 		Env:        map[string]string{"FACTORY_JOB": j.ID, "FACTORY_WINDOW": base, "FACTORY_REPO": repo},
 	}
+	// The record only once the child runs: running() takes a record whose
+	// child is not alive for a dead one.
+	if err := d.Spawner.Start(ctx, req); err != nil {
+		return job.AgentRecord{}, err
+	}
 	if err := job.SaveAgentRecord(paths.AgentRecord(base), rec); err != nil {
+		d.Spawner.Kill(j.ID, base)
 		return job.AgentRecord{}, err
 	}
 	if err := job.AppendActivity(paths.ActivityLog, fmt.Sprintf("spawn %s (%s)", base, h.Harness), d.Now()); err != nil {
-		return job.AgentRecord{}, err
-	}
-	if err := d.Spawner.Start(ctx, req); err != nil {
-		// A child that never started must not count toward the cap.
-		_ = os.Remove(paths.AgentRecord(base))
 		return job.AgentRecord{}, err
 	}
 	return rec, nil
@@ -208,6 +216,9 @@ func waitChild(ctx context.Context, id string, c job.AgentRecord, timeoutMin int
 		},
 	})
 	if err != nil {
+		// Stopped while waiting: the child goes too.
+		d.Spawner.Kill(id, c.Window)
+		markDone(c.Done)
 		return "", err
 	}
 	if !ok {
@@ -235,8 +246,12 @@ func waitChild(ctx context.Context, id string, c job.AgentRecord, timeoutMin int
 // markDone ends a child that will never write its done file, so it stops
 // counting toward the cap. A done file already there is kept.
 func markDone(file string) {
-	if f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil { //nolint:gosec // the done file spawn named in the job folder
-		_, _ = f.WriteString("124\n")
-		_ = f.Close()
+	// file is a done file spawn named, in the job folder.
+	_ = os.MkdirAll(filepath.Dir(file), 0o750)                            //nolint:gosec // see above
+	f, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // see above
+	if err != nil {
+		return
 	}
+	_, _ = f.WriteString("124\n")
+	_ = f.Close()
 }
