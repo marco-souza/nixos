@@ -81,6 +81,12 @@ func detail(repo string, j job.Job) string {
 		facts = append(facts, "trip "+strconv.Itoa(j.Trip))
 	}
 	facts = append(facts, "base "+j.Base)
+	if j.Small() {
+		facts = append(facts, "small")
+	}
+	if l := j.RexLabel(); l != "" {
+		facts = append(facts, "rex "+l)
+	}
 	if j.Deliverable == job.DeliverReport {
 		facts = append(facts, "report")
 	}

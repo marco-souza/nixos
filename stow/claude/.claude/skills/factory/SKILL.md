@@ -1,6 +1,6 @@
 ---
 name: factory
-description: Drive the software factory CLI. Use when the user types /factory <feature>, /factory status, or /factory approve|feedback|unblock|run|discard|logs|dashboard <job>. Starts a job that grills the user on requirements, then plans, builds, reviews and validates it into a pull request, or does the work and writes a report when no code is needed; PR feedback starts a new cycle.
+description: Drive the software factory CLI. Use when the user types /factory <feature>, /factory status, or /factory approve|feedback|unblock|run|attach|discard|logs|dashboard <job>. Starts a job that grills the user on requirements, then plans, builds, reviews and validates it into a pull request, or does the work and writes a report when no code is needed; PR feedback starts a new cycle.
 ---
 
 # Factory
@@ -14,7 +14,7 @@ If `factory` is not found, tell the user to run `mise run install` in
 
 | User types | Run |
 | --- | --- |
-| `/factory <feature>` | `factory new -- "<feature>"`, then the grill below. Add `--base <branch>` or `--stack <PR#>` when the user names a branch or PR to start from, and `--harness pi` when the user asks for pi |
+| `/factory <feature>` | `factory new -- "<feature>"`, then the grill below. Add `--base <branch>` or `--stack <PR#>` when the user names a branch or PR to start from, `--harness pi` when the user asks for pi, and `--small` or `--large` when the user names the size (otherwise the grill decides) |
 | `/factory answer <job> [<text>]` | `factory answer <job> -- "<text>"`: resumes a grill (no text shows the pending question) |
 | `/factory status` | `factory status` |
 | `/factory approve <job>` | `factory approve <job>` |
@@ -22,6 +22,7 @@ If `factory` is not found, tell the user to run `mise run install` in
 | `/factory unblock <job> <decision>` | `factory unblock <job> -- "<decision>"`: settles what a failed or blocked step stopped on, and reruns that step |
 | `/factory run <job>` | `factory run <job>` |
 | `/factory logs <job> [<role>]` | `factory logs <job> [<role>]` |
+| `/factory attach <job> [<window>]` | Don't run it: it opens an interactive TUI. Tell the user to run `! factory attach <job> [<window>]` themselves to take over an agent; it also settles a stopped job when their changes make the output pass |
 | `/factory discard <job>` | confirm with the user first, then `factory discard <job> --yes` |
 | `/factory dashboard` | `factory dashboard`, in the background; give the user the URL it prints |
 
@@ -36,7 +37,7 @@ or `✗` are warnings and errors: always pass them on, word for word.
 
 `factory new` creates the job and prints the first requirements question; each
 `factory answer` prints the next. **You relay: the user answers here, in this
-chat, and never opens another session.** Never tell them to attach to anything.
+chat, and never opens another session.** Never tell them to attach to anything during the grill.
 
 1. Run `factory new` (or `factory answer`) with Bash in the background
    (`run_in_background: true`): a turn is a model run and takes 1 to 12

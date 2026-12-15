@@ -196,6 +196,15 @@ func New(a NewArgs) Job {
 // Small is true for a job on the small workflow.
 func (j Job) Small() bool { return j.Size == SizeSmall }
 
+// RexLabel is the label of the job's rex session, or "" when it doesn't run
+// in rex.
+func (j Job) RexLabel() string {
+	if j.Spawner != "rex" {
+		return ""
+	}
+	return "factory-" + j.ID
+}
+
 // Clone is a deep copy: it shares no slice, map or pointer with j.
 func (j Job) Clone() Job {
 	c := j

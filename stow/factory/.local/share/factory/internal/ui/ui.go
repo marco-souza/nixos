@@ -311,7 +311,11 @@ func StatusTable(jobs []job.Job, now time.Time) string {
 		if j.Trip > 0 {
 			trip = fmt.Sprint(j.Trip)
 		}
-		rows[i] = row{NeedsYou(j), []string{j.ID, string(j.Stage), trip, waiting, PRNumber(j.PR), Ago(j.CreatedAt, now)}}
+		stage := string(j.Stage)
+		if j.Small() {
+			stage += " small"
+		}
+		rows[i] = row{NeedsYou(j), []string{j.ID, stage, trip, waiting, PRNumber(j.PR), Ago(j.CreatedAt, now)}}
 	}
 	widths := make([]int, len(header))
 	for c, h := range header {

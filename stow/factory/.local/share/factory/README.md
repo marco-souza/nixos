@@ -53,12 +53,14 @@ there and read its `.factory.json`, so `--repo` refuses a linked worktree.
 Lines starting `!` are warnings for whoever relays the output. A running agent
 logs a heartbeat every 30 s (`… <job>: <role> running 2m30s, last: <tool>`).
 
-- `factory new "<feature>" [--base <branch> | --stack <PR#>] [--harness claude|pi]`:
+- `factory new "<feature>" [--base <branch> | --stack <PR#>] [--harness claude|pi] [--small | --large]`:
   start a job; prints the first grill question. `--base` starts the job from
   that branch, `--stack` from an open PR's branch; either way its PR targets it
   and the rebase stage rebases onto it. `--harness` runs every role of the job
-  on that harness (default: `defaultHarness`). Base and harness are stored in
-  the job, so they never change under a running job
+  on that harness (default: `defaultHarness`). `--small` / `--large` force the
+  [workflow](#small-and-large-jobs); without either, the grill decides. Base,
+  harness, size and spawner are stored in the job, so they never change under
+  a running job
 - `factory answer <id> [<text>…]`: answer the pending grill question; prints the next one, or
   starts the driver when the requirements are written
 - `factory status [<id>] [--json]`: every job and what it needs; or one job
@@ -67,7 +69,19 @@ logs a heartbeat every 30 s (`… <job>: <role> running 2m30s, last: <tool>`).
 - `factory feedback <id> [<note>…]`: send new PR comments and a note; new cycle
 - `factory unblock <id> <decision>…`: settle what a failed or blocked step
   stopped on: the decision goes to `decision-<k>.md`, the step runs again with
-  it, and every later agent reads it. Same cycle and trip
+  it, and every later agent reads it. Same cycle and trip. The stuck agent
+  resumes its own harness session (claude and pi alike), so it keeps its
+  context; with no session to resume it starts fresh
+- `factory attach <id> [<window>] [--tty]`: take over an agent in its
+  interactive TUI (default: the latest agent, not a subagent). In rex it
+  focuses the agent's tab; `--tty` opens the session in this terminal instead.
+  While you hold it, the driver neither counts the agent as gone nor retries
+  it. When you quit, the agent's output is checked: if the job was stopped on
+  that failure and the output now passes, the job carries on as after
+  `unblock`. It opens a TUI, so a person runs it, not an agent
+- `factory spawn <role> [--] <task…>`: for agents only. Run a subagent from
+  inside a factory agent and print its answer. In rex it is a split in the
+  parent's tab; at most `maxSubagents` run at once
 - `factory run <id> [--inline]`: (re)start the job's driver in the background
   and return; retries a failed step. `--inline` drives it in this terminal
   instead
@@ -86,7 +100,9 @@ Optional `.factory.json` in the repo root, merged over the built-in defaults
 a fresh worktree), `hooks` (`prOpened`, `qaUrl`, `qaReady`), `validators`
 (`e2e`, `user`, `load`, `capacity`), `roles` (per-role `tier`, `timeoutMin`),
 `defaultHarness`, `models`, `timeoutsMin`, `maxTrips`, `maxDiscoveryLoops`,
-`qaReadyTimeoutMin`, `qaPollSec`.
+`qaReadyTimeoutMin`, `qaPollSec`, `spawner` (`auto`, `rex` or `process`;
+default `auto`: rex when a rex server is reachable) and `maxSubagents`
+(default 3, subagents an agent may run at once).
 
 `prTitle` is a PR title template with `{type}` and `{ticket}` (from the
 branch and the request) and `{summary}` (the requirements doc's title, then the
@@ -141,6 +157,35 @@ CLIs, accounts) under `## Access`. Right after the grill, the `preflight` stage
 has the `access-checker` agent try each one, results in `access.md` and in
 `factory status <job>`, and stops the job before any PR or long work when one
 is missing.
+
+## Rex sessions
+
+With the `rex` spawner, each job gets one rex session, labelled
+`factory-<job>`, its ID in `.factory/jobs/<job>/run/rex.session`. The session
+has a `driver` tab, one tab per agent, and an agent's subagents as splits in
+its tab. A finished agent's tab closes; a failed one stays open, so you can
+read it or `factory attach` to it. `factory status <job>` and the dashboard
+drawer show `rex factory-<job>`.
+
+The spawner is chosen once, at `factory new` (`spawner: auto` picks rex when
+`rex whoami` succeeds, else process) and stored in the job, so a job keeps its
+spawner whichever terminal later inspects it. A job without one uses the
+process spawner: background scripts with logs in `logs/`, as before.
+
+## Small and large jobs
+
+A large job runs the whole pipeline (tech discovery, design, plan, build,
+review, validation). A small job (a typo, a one-file fix, a config tweak) takes
+the short path: requirements, preflight, build (one `builder-general`), review
+(the code lens), build-judge, rebase, human review, approve, finalize. No
+design, no validators. `--small` / `--large` on `factory new` force it; the
+grill otherwise decides, and no size means large. `factory status` shows
+`small` next to the stage.
+
+If the builder or the build-judge finds the change needs design work, it says
+`UPSIZE` (`STATUS: UPSIZE` in the builder's notes). The job becomes large and
+goes to tech discovery; the planner then plans the full change on top of what
+the builder already did.
 
 ## Roles
 

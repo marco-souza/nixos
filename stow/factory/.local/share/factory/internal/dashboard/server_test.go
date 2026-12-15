@@ -827,3 +827,18 @@ func TestNewJobSize(t *testing.T) {
 		t.Errorf("unknown size: got %d, detached %v", rec.Code, detached)
 	}
 }
+
+func TestDrawerShowsSizeAndRex(t *testing.T) {
+	f := newFixture(t)
+	drawer := func() string { return f.do(t, http.MethodGet, "/jobs/"+jobID, nil).Body.String() }
+	if body := drawer(); strings.Contains(body, ">small<") || strings.Contains(body, "rex factory-") {
+		t.Error("a large process job shows size or rex facts")
+	}
+	f.save(t, func(j *job.Job) { j.Size, j.Spawner = job.SizeSmall, "rex" })
+	body := drawer()
+	for _, want := range []string{">small<", ">rex factory-" + jobID + "<"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("drawer lacks %s", want)
+		}
+	}
+}

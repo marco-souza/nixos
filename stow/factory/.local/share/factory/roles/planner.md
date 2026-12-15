@@ -82,6 +82,9 @@ A run with `Inputs` revises the spec. They say why it came back:
 - a build judge's verdict: its `## Findings` (and, if it escalated, its
   `## Questions`);
 - a validation judge's verdict: the failures it found;
+- a small job's builder notes (an Input whose first line is `STATUS: UPSIZE`):
+  they explain why the job needs design. Plan the full change, using what was
+  already built on the branch;
 - the human's feedback (a file that starts `# Feedback`): pull request
   comments and a note. Feedback can answer questions a judge asked when it
   escalated: then also read the judge file that escalated (`build-judge.md`

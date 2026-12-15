@@ -491,6 +491,12 @@ func (s *Server) view(j job.Job) jobView {
 	if st, ok := ui.CurrentStep(j); ok {
 		v.Tab = st.Label
 	}
+	if j.Small() {
+		v.Badges = append(v.Badges, "small")
+	}
+	if l := j.RexLabel(); l != "" {
+		v.Badges = append(v.Badges, "rex "+l)
+	}
 	if j.Cycle > 1 {
 		v.Badges = append(v.Badges, fmt.Sprintf("cycle %d", j.Cycle))
 	}
