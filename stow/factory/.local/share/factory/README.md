@@ -167,7 +167,10 @@ With the `rex` spawner, each job gets one rex session, labelled
 has a `driver` tab, one tab per agent, and an agent's subagents as splits in
 its tab. A finished agent's tab closes; a failed one stays open, so you can
 read it or `factory attach` to it. `factory status <job>` and the dashboard
-drawer show `rex factory-<job>`.
+drawer show `rex factory-<job>`. Only rex saying a session or block is not
+found (exit 3) makes it gone; any other rex error (a timeout, a busy server)
+leaves the agent alive and fails the start, rather than open a second
+session.
 
 The spawner is chosen once, at `factory new` (`spawner: auto` picks rex when
 `rex whoami` succeeds, else process) and stored in the job, so a job keeps its

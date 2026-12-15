@@ -85,6 +85,28 @@ func (s RexSpawner) rex(ctx context.Context, args ...string) (Result, error) {
 	return Run(ctx, s.Exec, append([]string{"rex"}, args...), Opts{})
 }
 
+// rexNotFound is rex's exit code for a session or block that does not exist.
+const rexNotFound = 3
+
+// inspect runs a rex inspect command: found when it exits 0, not found when
+// rex says the target does not exist (exit 3, or "not found" in its error).
+// Anything else, a timeout or rex failing to start, is err: it says nothing
+// about the target.
+func (s RexSpawner) inspect(ctx context.Context, args ...string) (found bool, err error) {
+	argv := append([]string{"rex"}, args...)
+	r, err := s.Exec.Run(ctx, argv, Opts{})
+	switch {
+	case err != nil:
+		return false, err
+	case r.Code == 0:
+		return true, nil
+	case r.Code == rexNotFound || strings.Contains(r.Stderr, "not found"):
+		return false, nil
+	default:
+		return false, Check(argv, r)
+	}
+}
+
 // ok reports whether rex args exits 0.
 func (s RexSpawner) ok(ctx context.Context, args ...string) bool {
 	r, err := s.Exec.Run(ctx, append([]string{"rex"}, args...), Opts{})
@@ -101,12 +123,17 @@ func (s RexSpawner) session(jobID string) (string, bool) {
 }
 
 // ensureSession returns the job's rex session, creating it when there is no
-// session file or its session is gone. A new session starts with a
-// placeholder driver tab, which RespawnDriver replaces.
+// session file or rex says its session is not found. Any other failure to
+// inspect it is returned: a second session would split the job. A new
+// session starts with a placeholder driver tab, which RespawnDriver replaces.
 func (s RexSpawner) ensureSession(ctx context.Context, jobID, cwd string) (string, error) {
 	p := s.paths(jobID)
-	if b, err := os.ReadFile(p.RexSession()); err == nil {
-		if sid := strings.TrimSpace(string(b)); sid != "" && s.ok(ctx, "session", "inspect", sid, "--json") {
+	if sid, ok := s.session(jobID); ok {
+		found, err := s.inspect(ctx, "session", "inspect", sid, "--json")
+		switch {
+		case err != nil:
+			return "", fmt.Errorf("rex session %s: %w", sid, err)
+		case found:
 			return sid, nil
 		}
 	}
@@ -178,7 +205,9 @@ func (s RexSpawner) Start(ctx context.Context, req SpawnRequest) error {
 	return s.writeBlock(req.JobID, req.Window, blockRef{Block: block, Done: req.DoneFile})
 }
 
-// IsAlive implements Spawner.
+// IsAlive implements Spawner. Only rex saying the block is not found means
+// it is gone: on any other failure the agent counts as alive, and the
+// caller's timeout still bounds the wait.
 func (s RexSpawner) IsAlive(jobID, window string) bool {
 	ref, ok := s.readBlock(jobID, window)
 	if !ok {
@@ -190,7 +219,11 @@ func (s RexSpawner) IsAlive(jobID, window string) bool {
 		}
 	}
 	sid, ok := s.session(jobID)
-	return ok && s.ok(context.Background(), "block", "inspect", "-s", sid, ref.Block, "--json")
+	if !ok {
+		return false
+	}
+	found, err := s.inspect(context.Background(), "block", "inspect", "-s", sid, ref.Block, "--json")
+	return found || err != nil
 }
 
 // Kill implements Spawner. It closes the window's subagents' blocks too:

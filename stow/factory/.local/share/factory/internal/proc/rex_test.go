@@ -5,6 +5,7 @@ package proc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,10 +22,15 @@ import (
 type rexRunner struct {
 	calls   [][]string
 	answers map[string]Result
+	// fail, when set, is the error of every call: rex could not start.
+	fail error
 }
 
 func (r *rexRunner) Run(_ context.Context, argv []string, _ Opts) (Result, error) {
 	r.calls = append(r.calls, argv)
+	if r.fail != nil {
+		return Result{}, r.fail
+	}
 	key := strings.Join(argv[1:], " ")
 	for prefix, res := range r.answers {
 		if strings.HasPrefix(key, prefix) {
@@ -122,25 +128,86 @@ func TestRexStartReusesLiveSession(t *testing.T) {
 }
 
 func TestRexStartStaleSession(t *testing.T) {
+	// rex says not found with exit 3, or in its message.
+	for name, inspect := range map[string]Result{
+		"exit 3":    {Code: 3},
+		"not found": {Code: 1, Stderr: "Error: session \"gone\" not found\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, rr, p := rexSetup(t, map[string]Result{
+				"session inspect": inspect,
+				"new ":            {Stdout: `{"session_id": "s2", "initial_windows": [{"block_ids": ["block:0"]}]}`},
+				"window new ":     {Stdout: `{"block_ids": ["block:7"]}`},
+			})
+			if err := os.WriteFile(p.RexSession(), []byte("gone\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.Start(context.Background(), rexReq(p, "builder")); err != nil {
+				t.Fatal(err)
+			}
+			if len(rr.find("new factory-j")) != 1 {
+				t.Errorf("no new session: %q", rr.calls)
+			}
+			if b, _ := os.ReadFile(p.RexSession()); strings.TrimSpace(string(b)) != "s2" {
+				t.Errorf("rex.session = %q, want s2", b)
+			}
+			if w := rr.find("window new -s s2 builder"); len(w) != 1 {
+				t.Errorf("window not in the new session: %q", rr.calls)
+			}
+		})
+	}
+}
+
+// A rex hiccup (a timeout, a busy server) is not a gone session: Start fails
+// instead of forking the job into a second session.
+func TestRexStartSessionInspectFails(t *testing.T) {
 	s, rr, p := rexSetup(t, map[string]Result{
-		"session inspect": {Code: 1},
-		"new ":            {Stdout: `{"session_id": "s2", "initial_windows": [{"block_ids": ["block:0"]}]}`},
-		"window new ":     {Stdout: `{"block_ids": ["block:7"]}`},
+		"session inspect": {Code: 1, Stderr: "Error: request timed out\n", Combined: "Error: request timed out\n"},
+		"new ":            {Stdout: newSessionJSON},
 	})
-	if err := os.WriteFile(p.RexSession(), []byte("gone\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Start(context.Background(), rexReq(p, "builder")); err != nil {
-		t.Fatal(err)
+	err := s.Start(context.Background(), rexReq(p, "builder"))
+	if err == nil || !strings.Contains(err.Error(), "request timed out") {
+		t.Fatalf("err = %v, want the inspect failure", err)
 	}
-	if len(rr.find("new factory-j")) != 1 {
-		t.Errorf("no new session: %q", rr.calls)
+	if len(rr.find("new ")) != 0 || len(rr.find("window new ")) != 0 {
+		t.Errorf("acted on a session it could not inspect: %q", rr.calls)
 	}
-	if b, _ := os.ReadFile(p.RexSession()); strings.TrimSpace(string(b)) != "s2" {
-		t.Errorf("rex.session = %q, want s2", b)
+	if b, _ := os.ReadFile(p.RexSession()); strings.TrimSpace(string(b)) != "s1" {
+		t.Errorf("rex.session = %q, want s1", b)
 	}
-	if w := rr.find("window new -s s2 builder"); len(w) != 1 {
-		t.Errorf("window not in the new session: %q", rr.calls)
+}
+
+// Only rex saying the block is not found means the agent is gone; any other
+// failure keeps it alive, and the driver's timeout still bounds the wait.
+func TestRexIsAliveOnRexFailure(t *testing.T) {
+	tests := []struct {
+		name    string
+		inspect Result
+		fail    error
+		want    bool
+	}{
+		{"exit 3", Result{Code: 3}, nil, false},
+		{"not found message", Result{Code: 1, Stderr: "block target \"block:1\" not found\n"}, nil, false},
+		{"timeout", Result{Code: 1, Stderr: "Error: request timed out\n"}, nil, true},
+		{"rex won't start", Result{}, errors.New("exec: rex: not found in $PATH"), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s, rr, p := rexSetup(t, map[string]Result{"block inspect": tt.inspect})
+			rr.fail = tt.fail
+			if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.writeBlock("j", "a", blockRef{Block: "block:1", Done: filepath.Join(p.DoneDir, "a")}); err != nil {
+				t.Fatal(err)
+			}
+			if got := s.IsAlive("j", "a"); got != tt.want {
+				t.Errorf("IsAlive = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
