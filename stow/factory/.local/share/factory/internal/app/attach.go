@@ -29,8 +29,8 @@ const attachPoll = time.Second
 // AttachResult is how a factory attach ended.
 type AttachResult struct {
 	Window string
-	// Settled: the job was in needs-human, the agent's output now passes,
-	// and the job resumes.
+	// Settled: the job was stopped on this agent's failure, its output
+	// failed before the TUI and passes after, and the job resumes.
 	Settled bool
 	// Problem is why the output of a needs-human job still fails.
 	Problem string
@@ -39,8 +39,8 @@ type AttachResult struct {
 // Attach hands an agent's harness session to the human: it stops the agent
 // and opens the interactive TUI on its session, in a focused rex tab or, for
 // a process job or with tty, in this terminal. The TUI writes the agent's
-// done file, so a waiting driver picks it up. A job in needs-human is
-// checked here instead: a passing output unblocks it.
+// done file, so a waiting driver picks it up. A job stopped on this agent's
+// failure is checked here instead: an output that now passes unblocks it.
 func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool) (AttachResult, error) {
 	cur, err := findJob(repo, id)
 	if err != nil {
@@ -70,6 +70,10 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	if err != nil {
 		return AttachResult{}, err
 	}
+	// Only the failure that stopped the job is settled: its agent's output
+	// fails now and passes after the TUI. Checked before the TUI changes it.
+	failedBefore := stoppedOnFailure(cur) &&
+		outputProblem(rec, cfg, handoff.CheckOptions{Small: cur.Small()}, paths) != ""
 
 	// The run script removes the marker when the TUI exits, even if this
 	// command was stopped. The token makes it this attach's: a later attach
@@ -101,8 +105,10 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	if err := releaseMarker(marker, token); err != nil {
 		return res, err
 	}
-	// Only a stopped failure is unblocked; anything else is left as it is.
-	if cur, err = findJob(repo, id); err != nil || cur.Stage != job.StageNeedsHuman || cur.WaitingFor != job.WaitFailure {
+	if !failedBefore {
+		return res, nil
+	}
+	if cur, err = findJob(repo, id); err != nil || !stoppedOnFailure(cur) {
 		return res, err
 	}
 	if res.Problem = outputProblem(rec, cfg, handoff.CheckOptions{Small: cur.Small()}, paths); res.Problem != "" {
@@ -119,6 +125,12 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	}
 	res.Settled = true
 	return res, restartDriver(next, d, repo)
+}
+
+// stoppedOnFailure reports whether j stopped on a failed step, not on a cap
+// or an escalation: the only stop an agent's output can settle.
+func stoppedOnFailure(j job.Job) bool {
+	return j.Stage == job.StageNeedsHuman && j.WaitingFor == job.WaitFailure && j.CapHit == ""
 }
 
 // attachRequest is the interactive run of rec's session, with the role's

@@ -454,3 +454,49 @@ func TestAttachSkipsSubagentsByDefault(t *testing.T) {
 		})
 	}
 }
+
+// Attach settles only the failure that stopped the job: an output that
+// already passed, or a cap, is not that failure.
+func TestAttachSettlesOnlyTheStoppingFailure(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(t *testing.T, e *attachEnv, j *job.Job)
+	}{
+		{"trip cap", func(_ *testing.T, _ *attachEnv, j *job.Job) {
+			j.CapHit, j.Reason = job.CapTrips, "trip cap (3) reached"
+		}},
+		{"output already passing", func(t *testing.T, e *attachEnv, _ *job.Job) {
+			if err := os.WriteFile(e.rec.Output, []byte("STATUS: READY\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newAttachEnv(t, "")
+			j := loadJob(t, e)
+			tt.mutate(t, e, &j)
+			if err := job.Save(e.paths.JobFile, &j, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			e.tty.act = func([]string) { e.human(t, "STATUS: READY\n") }
+			res, err := Attach(t.Context(), e.repo, "demo", "", e.d, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := (AttachResult{Window: "builder-general-2"}); res != want {
+				t.Errorf("result = %+v, want %+v", res, want)
+			}
+			after := loadJob(t, e)
+			if after.Stage != job.StageNeedsHuman || after.CapHit != j.CapHit || len(after.Decisions) != 0 || after.ResumeWith != "" {
+				t.Errorf("job changed: stage %s, cap %q, decisions %v, resumeWith %q", after.Stage, after.CapHit, after.Decisions, after.ResumeWith)
+			}
+			if _, err := os.Stat(e.paths.Decision(1)); !os.IsNotExist(err) {
+				t.Errorf("decision file written: %v", err)
+			}
+			if e.sp.drivers != 0 {
+				t.Error("driver restarted")
+			}
+		})
+	}
+}
