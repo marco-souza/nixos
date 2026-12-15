@@ -106,7 +106,7 @@
     fi
 
     if [ -d ~/w/marco-souza/nixos/ ]; then
-      cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh tmux ghostty pi mise factory
+      cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh tmux ghostty pi mise factory rex
     fi
     USERSETUP
   '';
