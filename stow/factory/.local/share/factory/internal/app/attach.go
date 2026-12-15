@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"os/signal"
@@ -149,7 +150,7 @@ func attachRequest(j job.Job, rec job.AgentRecord, cfg config.Config, paths job.
 	if err != nil {
 		return proc.SpawnRequest{}, err
 	}
-	return proc.SpawnRequest{
+	req := proc.SpawnRequest{
 		JobID:       j.ID,
 		Window:      rec.Window,
 		Cwd:         rec.Cwd,
@@ -159,7 +160,9 @@ func attachRequest(j job.Job, rec job.AgentRecord, cfg config.Config, paths job.
 		DoneFile:    rec.Done,
 		Env:         map[string]string{"FACTORY_JOB": j.ID, "FACTORY_WINDOW": rec.Window, "FACTORY_REPO": repo},
 		Interactive: true,
-	}, nil
+	}
+	maps.Copy(req.Env, harness.Env(h.Harness, cfg))
+	return req, nil
 }
 
 // runAttached runs the TUI and returns when it exits: in a rex tab when

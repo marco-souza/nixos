@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -390,6 +391,7 @@ func (r *run) startAgent(ctx context.Context, s agentSpec, mayResume bool) (*att
 		Tail:       string(h.Harness),
 		Env:        map[string]string{"FACTORY_JOB": j.ID, "FACTORY_WINDOW": window, "FACTORY_REPO": r.repo},
 	}
+	maps.Copy(req.Env, harness.Env(h.Harness, r.cfg))
 	if err := job.SaveAgentRecord(paths.AgentRecord(name), job.AgentRecord{
 		Base: name, Window: window, Role: s.Role, SessionID: files.SessionID,
 		Harness: string(h.Harness), Kind: string(s.Kind), Output: s.Output, Assignment: s.Assignment,

@@ -3,7 +3,9 @@ package cli
 import (
 	"fmt"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -27,7 +29,12 @@ func newSpawnCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			text, err := app.Spawn(ctxOf(cmd), repo, id, window, args[0], strings.Join(args[1:], " "), d)
+			// The harness stops a long Bash call with a signal (claude's Bash
+			// tool on its timeout): the wait ends and the child goes with it,
+			// instead of spawn dying and leaving the child orphaned.
+			ctx, stop := signal.NotifyContext(ctxOf(cmd), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+			defer stop()
+			text, err := app.Spawn(ctx, repo, id, window, args[0], strings.Join(args[1:], " "), d)
 			if err != nil {
 				return err
 			}

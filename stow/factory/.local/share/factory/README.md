@@ -81,7 +81,9 @@ logs a heartbeat every 30 s (`… <job>: <role> running 2m30s, last: <tool>`).
   `unblock`. It opens a TUI, so a person runs it, not an agent
 - `factory spawn <role> [--] <task…>`: for agents only. Run a subagent from
   inside a factory agent and print its answer. In rex it is a split in the
-  parent's tab; at most `maxSubagents` run at once
+  parent's tab; at most `maxSubagents` run at once. Claude agents get
+  `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` set to the longest
+  configured timeout, so their Bash tool doesn't stop the blocking call
 - `factory run <id> [--inline]`: (re)start the job's driver in the background
   and return; retries a failed step. `--inline` drives it in this terminal
   instead
@@ -273,8 +275,9 @@ everything else is under `internal/`.
   reaped by `go cmd.Wait()`, and is killed by process group. Files that use
   those calls carry `//go:build unix`.
 - **Signals**: the CLI and `run --here` keep Go's defaults; only `dashboard`
-  shuts down gracefully, and `proc.RunTTY` (`attach` in this terminal) leaves
-  Ctrl-C, Ctrl-\ and a hangup to the program it runs.
+  shuts down gracefully, `spawn` turns SIGINT, SIGTERM and SIGHUP into a
+  cancelled wait that kills its child, and `proc.RunTTY` (`attach` in this
+  terminal) leaves Ctrl-C, Ctrl-\ and a hangup to the program it runs.
 - **Output**: human lines go to injected writers through `ui.Paint` or
   `ui.PaintTo`. Color has one rule, `tail.UseColor(w)`: `NO_COLOR` and
   `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.

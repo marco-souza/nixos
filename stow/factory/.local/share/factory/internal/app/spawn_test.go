@@ -243,7 +243,11 @@ func TestSpawnToolIntersection(t *testing.T) {
 	if req.Window != base || req.Parent != "tech-discoverer" || req.Cwd != e.j.Worktree || req.Tail != "claude" {
 		t.Errorf("request window %q, parent %q, cwd %q, tail %q", req.Window, req.Parent, req.Cwd, req.Tail)
 	}
-	if want := map[string]string{"FACTORY_JOB": "demo", "FACTORY_REPO": e.repo, "FACTORY_WINDOW": base}; !reflect.DeepEqual(req.Env, want) {
+	want := map[string]string{
+		"FACTORY_JOB": "demo", "FACTORY_REPO": e.repo, "FACTORY_WINDOW": base,
+		"BASH_DEFAULT_TIMEOUT_MS": "2700000", "BASH_MAX_TIMEOUT_MS": "2700000",
+	}
+	if !reflect.DeepEqual(req.Env, want) {
 		t.Errorf("env = %v, want %v", req.Env, want)
 	}
 	for _, part := range []string{"--allowedTools 'Read,Grep,Glob,Bash", "--disallowedTools 'Edit,Write,Agent'"} {

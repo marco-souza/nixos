@@ -3,6 +3,7 @@ package harness
 import (
 	"errors"
 	"io/fs"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -184,5 +185,29 @@ func TestTaskPrompt(t *testing.T) {
 	got := TaskPrompt(c)
 	if !strings.HasSuffix(got, "\nInputs: /a.md, /b.md\nTarget: http://localhost:3000") {
 		t.Errorf("inputs and target: %s", got)
+	}
+}
+
+// Claude's Bash tool kills a command after 2 min by default: a blocking
+// `factory spawn` must outlast the longest agent timeout.
+func TestEnv(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Roles = map[string]config.RoleOverride{"helper": {TimeoutMin: 50}}
+	tests := []struct {
+		name string
+		h    config.Harness
+		cfg  config.Config
+		want map[string]string
+	}{
+		{"claude, tiers", config.Claude, config.Defaults(), map[string]string{"BASH_DEFAULT_TIMEOUT_MS": "2700000", "BASH_MAX_TIMEOUT_MS": "2700000"}},
+		{"claude, a longer role override", config.Claude, cfg, map[string]string{"BASH_DEFAULT_TIMEOUT_MS": "3000000", "BASH_MAX_TIMEOUT_MS": "3000000"}},
+		{"pi", config.Pi, config.Defaults(), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Env(tt.h, tt.cfg); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("Env = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }

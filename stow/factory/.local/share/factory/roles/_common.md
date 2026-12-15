@@ -82,7 +82,9 @@ prints, what a doc says), run `factory spawn helper -- "<question>"` with
 Bash. For a separable piece of code work, spawn a builder instead:
 `factory spawn builder-<specialist> -- "<task>"`. The command blocks until
 the subagent is done and prints its answer; a failure exits non-zero with
-the reason. Run at most a few at once. Subagents can't spawn subagents.
+the reason. A subagent can take many minutes: give that Bash call the
+longest timeout your tool allows. Run at most a few at once. Subagents can't
+spawn subagents.
 
 ## Never
 

@@ -3,6 +3,7 @@ package harness
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/config"
@@ -42,6 +43,25 @@ func Resolve(role Role, h config.Harness, cfg config.Config) (Resolved, error) {
 		timeout = o.TimeoutMin
 	}
 	return Resolved{Harness: h, Model: cfg.Models[h][tier], TimeoutMin: timeout}, nil
+}
+
+// Env is the environment an agent on harness h needs on top of the
+// factory's own. Claude's Bash tool kills a command after 2 min by default
+// and 10 at most, which would kill a blocking `factory spawn` and orphan its
+// child: both limits become the longest timeout cfg gives any role.
+func Env(h config.Harness, cfg config.Config) map[string]string {
+	longest := 0
+	for _, m := range cfg.TimeoutsMin {
+		longest = max(longest, m)
+	}
+	for _, o := range cfg.Roles {
+		longest = max(longest, o.TimeoutMin)
+	}
+	if h != config.Claude || longest == 0 {
+		return nil
+	}
+	ms := strconv.Itoa(longest * 60 * 1000)
+	return map[string]string{"BASH_DEFAULT_TIMEOUT_MS": ms, "BASH_MAX_TIMEOUT_MS": ms}
 }
 
 // TaskContext is what a role's task prompt names.

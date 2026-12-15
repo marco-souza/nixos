@@ -317,7 +317,7 @@ func TestAttachRexOpensTabAndWaits(t *testing.T) {
 	got := e.sp.started[0]
 	if !got.Interactive || got.JobID != "demo" || got.Window != "builder-general-2" || got.Cwd != e.rec.Cwd ||
 		got.ScriptFile != e.rec.Script+".attach.sh" || got.DoneFile != e.rec.Done || !strings.HasPrefix(got.Command, "claude --resume "+attachSession) ||
-		got.Marker != e.paths.Attached(e.rec.Base) || got.MarkerToken != e.token {
+		got.Marker != e.paths.Attached(e.rec.Base) || got.MarkerToken != e.token || got.Env["BASH_MAX_TIMEOUT_MS"] != "2700000" {
 		t.Errorf("request = %+v", got)
 	}
 	if e.sp.drivers != 0 || len(loadJob(t, e).Decisions) != 0 {

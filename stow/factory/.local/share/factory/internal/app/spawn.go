@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +72,7 @@ func Spawn(ctx context.Context, repo, id, parent, role, task string, d deps.Deps
 			return "", err
 		}
 	}
-	child, err := startChild(ctx, repo, j, paths, from, r, h, task, d)
+	child, err := startChild(ctx, repo, j, cfg, paths, from, r, h, task, d)
 	if err != nil {
 		return "", err
 	}
@@ -136,7 +137,7 @@ func reserveTask(runDir, parent, role string, prompt func(base string) string) (
 
 // startChild writes the child's prompt files, starts it and writes its
 // record, splitting the parent's window where the spawner can.
-func startChild(ctx context.Context, repo string, j job.Job, paths job.Paths, from job.AgentRecord, r harness.Role, h harness.Resolved, task string, d deps.Deps) (job.AgentRecord, error) {
+func startChild(ctx context.Context, repo string, j job.Job, cfg config.Config, paths job.Paths, from job.AgentRecord, r harness.Role, h harness.Resolved, task string, d deps.Deps) (job.AgentRecord, error) {
 	for _, dir := range []string{paths.RunDir, paths.LogsDir, paths.DoneDir} {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return job.AgentRecord{}, err
@@ -178,6 +179,7 @@ func startChild(ctx context.Context, repo string, j job.Job, paths job.Paths, fr
 		Parent:     from.Window,
 		Env:        map[string]string{"FACTORY_JOB": j.ID, "FACTORY_WINDOW": base, "FACTORY_REPO": repo},
 	}
+	maps.Copy(req.Env, harness.Env(h.Harness, cfg))
 	// The record only once the child runs: running() takes a record whose
 	// child is not alive for a dead one.
 	if err := d.Spawner.Start(ctx, req); err != nil {

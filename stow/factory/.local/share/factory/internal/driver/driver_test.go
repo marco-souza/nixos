@@ -361,6 +361,9 @@ func TestStartAgentWritesRecordAndEnv(t *testing.T) {
 		"export FACTORY_JOB='j1'",
 		"export FACTORY_REPO='" + r.repo + "'",
 		"export FACTORY_WINDOW='builder-general'",
+		// Claude's Bash tool must not kill a blocking factory spawn.
+		"export BASH_DEFAULT_TIMEOUT_MS='2700000'",
+		"export BASH_MAX_TIMEOUT_MS='2700000'",
 	} {
 		if !strings.Contains(string(script), line+"\n") {
 			t.Errorf("run script lacks %q:\n%s", line, script)
