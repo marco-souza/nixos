@@ -361,8 +361,7 @@ func TestStartAgentWritesRecordAndEnv(t *testing.T) {
 		"export FACTORY_JOB='j1'",
 		"export FACTORY_REPO='" + r.repo + "'",
 		"export FACTORY_WINDOW='builder-general'",
-		// Claude's Bash tool must not kill a blocking factory spawn.
-		"export BASH_DEFAULT_TIMEOUT_MS='2700000'",
+		// Claude's Bash tool may give a blocking factory spawn this long.
 		"export BASH_MAX_TIMEOUT_MS='2700000'",
 	} {
 		if !strings.Contains(string(script), line+"\n") {
@@ -907,5 +906,25 @@ func TestStopLeftoversSkipsAttached(t *testing.T) {
 	}
 	if got := r.snapshot().Running; len(got) != 0 {
 		t.Errorf("running = %v, want none", got)
+	}
+}
+
+// Only the ceiling is raised: every other Bash call keeps claude's 2 min
+// default, so a hung command doesn't take the agent's whole budget.
+func TestStartAgentKeepsBashDefaultTimeout(t *testing.T) {
+	var r *run
+	r = newAgentRun(t, func(proc.SpawnRequest, string) int {
+		writeOK(t, builderSpec(r).Output)
+		return 0
+	})
+	if _, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)}); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join(r.paths.RunDir, "builder-general-1.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(script), "BASH_DEFAULT_TIMEOUT_MS") {
+		t.Errorf("run script sets the Bash default timeout:\n%s", script)
 	}
 }

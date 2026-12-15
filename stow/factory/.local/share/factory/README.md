@@ -82,8 +82,8 @@ logs a heartbeat every 30 s (`… <job>: <role> running 2m30s, last: <tool>`).
 - `factory spawn <role> [--] <task…>`: for agents only. Run a subagent from
   inside a factory agent and print its answer. In rex it is a split in the
   parent's tab; at most `maxSubagents` run at once. Claude agents get
-  `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` set to the longest
-  configured timeout, so their Bash tool doesn't stop the blocking call
+  `BASH_MAX_TIMEOUT_MS` set to the longest configured timeout, so their Bash
+  tool lets the blocking call run that long; the 2 min default stays
 - `factory run <id> [--inline]`: (re)start the job's driver in the background
   and return; retries a failed step. `--inline` drives it in this terminal
   instead

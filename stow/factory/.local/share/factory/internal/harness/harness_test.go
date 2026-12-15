@@ -188,8 +188,9 @@ func TestTaskPrompt(t *testing.T) {
 	}
 }
 
-// Claude's Bash tool kills a command after 2 min by default: a blocking
-// `factory spawn` must outlast the longest agent timeout.
+// Claude's Bash tool caps a command's timeout at 10 min: a blocking
+// `factory spawn` must be allowed to outlast the longest agent timeout. The
+// 2 min default stays, so a hung command is still cut off.
 func TestEnv(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Roles = map[string]config.RoleOverride{"helper": {TimeoutMin: 50}}
@@ -199,8 +200,8 @@ func TestEnv(t *testing.T) {
 		cfg  config.Config
 		want map[string]string
 	}{
-		{"claude, tiers", config.Claude, config.Defaults(), map[string]string{"BASH_DEFAULT_TIMEOUT_MS": "2700000", "BASH_MAX_TIMEOUT_MS": "2700000"}},
-		{"claude, a longer role override", config.Claude, cfg, map[string]string{"BASH_DEFAULT_TIMEOUT_MS": "3000000", "BASH_MAX_TIMEOUT_MS": "3000000"}},
+		{"claude, tiers", config.Claude, config.Defaults(), map[string]string{"BASH_MAX_TIMEOUT_MS": "2700000"}},
+		{"claude, a longer role override", config.Claude, cfg, map[string]string{"BASH_MAX_TIMEOUT_MS": "3000000"}},
 		{"pi", config.Pi, config.Defaults(), nil},
 	}
 	for _, tt := range tests {

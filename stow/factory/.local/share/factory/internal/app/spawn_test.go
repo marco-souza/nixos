@@ -245,7 +245,7 @@ func TestSpawnToolIntersection(t *testing.T) {
 	}
 	want := map[string]string{
 		"FACTORY_JOB": "demo", "FACTORY_REPO": e.repo, "FACTORY_WINDOW": base,
-		"BASH_DEFAULT_TIMEOUT_MS": "2700000", "BASH_MAX_TIMEOUT_MS": "2700000",
+		"BASH_MAX_TIMEOUT_MS": "2700000",
 	}
 	if !reflect.DeepEqual(req.Env, want) {
 		t.Errorf("env = %v, want %v", req.Env, want)
