@@ -185,7 +185,10 @@ func TestAttachNeedsHumanSettles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, part := range []string{"claude --resume " + attachSession + " ", "echo \"$status\" > '" + e.rec.Done + "'"} {
+	for _, part := range []string{
+		"claude --resume " + attachSession + " ",
+		"echo \"$status\" > '" + e.rec.Done + "'\nrm -f '" + e.paths.Attached(e.rec.Base) + "'\n",
+	} {
 		if !strings.Contains(string(text), part) {
 			t.Errorf("attach script lacks %q:\n%s", part, text)
 		}
@@ -255,6 +258,33 @@ func TestAttachStillFailing(t *testing.T) {
 	}
 }
 
+func TestAttachEscalationDoesNotSettle(t *testing.T) {
+	e := newAttachEnv(t, "")
+	j := loadJob(t, e)
+	j.WaitingFor = job.WaitEscalation
+	if err := job.Save(e.paths.JobFile, &j, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	e.tty.act = func([]string) { e.human(t, "STATUS: READY\n") }
+	res, err := Attach(t.Context(), e.repo, "demo", "", e.d, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (AttachResult{Window: "builder-general-2"}); res != want {
+		t.Errorf("result = %+v, want %+v", res, want)
+	}
+	after := loadJob(t, e)
+	if after.Stage != job.StageNeedsHuman || after.WaitingFor != job.WaitEscalation || len(after.Decisions) != 0 || after.ResumeWith != "" {
+		t.Errorf("job changed: stage %s, waiting %s, decisions %v, resumeWith %q", after.Stage, after.WaitingFor, after.Decisions, after.ResumeWith)
+	}
+	if _, err := os.Stat(e.paths.Decision(1)); !os.IsNotExist(err) {
+		t.Errorf("decision file written: %v", err)
+	}
+	if e.sp.drivers != 0 {
+		t.Error("driver restarted")
+	}
+}
+
 func TestAttachRexOpensTabAndWaits(t *testing.T) {
 	e := newAttachEnv(t, "rex")
 	// The job is running: the driver, not attach, checks the output.
@@ -279,7 +309,8 @@ func TestAttachRexOpensTabAndWaits(t *testing.T) {
 	}
 	got := e.sp.started[0]
 	if !got.Interactive || got.JobID != "demo" || got.Window != "builder-general-2" || got.Cwd != e.rec.Cwd ||
-		got.ScriptFile != e.rec.Script+".attach.sh" || got.DoneFile != e.rec.Done || !strings.HasPrefix(got.Command, "claude --resume "+attachSession) {
+		got.ScriptFile != e.rec.Script+".attach.sh" || got.DoneFile != e.rec.Done || !strings.HasPrefix(got.Command, "claude --resume "+attachSession) ||
+		!reflect.DeepEqual(got.Cleanup, []string{e.paths.Attached(e.rec.Base)}) {
 		t.Errorf("request = %+v", got)
 	}
 	if e.sp.drivers != 0 || len(loadJob(t, e).Decisions) != 0 {

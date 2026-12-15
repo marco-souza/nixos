@@ -228,3 +228,32 @@ func TestRunTTY(t *testing.T) {
 		t.Error("want a start error")
 	}
 }
+
+func TestRunScriptCleanup(t *testing.T) {
+	dir := t.TempDir()
+	marker, done := filepath.Join(dir, "x.attached"), filepath.Join(dir, "done")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := SpawnRequest{
+		Cwd: dir, Command: "(exit 4)", ScriptFile: filepath.Join(dir, "a.sh"), LogFile: filepath.Join(dir, "log"),
+		DoneFile: done, Interactive: true, Cleanup: []string{marker},
+	}
+	s, err := WriteRunScript("factory", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// After the done file, so a waiting driver never sees the marker gone first.
+	if want := "echo \"$status\" > " + Shq(done) + "\nrm -f " + Shq(marker) + "\n"; !strings.HasSuffix(s, want) {
+		t.Errorf("script =\n%s\nwant suffix\n%s", s, want)
+	}
+	if err := (InlineSpawner{Exec: RealRunner{}}).Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if code, ok := ReadExitCode(done); !ok || code != 4 {
+		t.Errorf("exit code = %d, %v; want 4", code, ok)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("marker left behind: %v", err)
+	}
+}

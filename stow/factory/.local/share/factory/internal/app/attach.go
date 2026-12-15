@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"time"
@@ -62,7 +63,10 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 		return AttachResult{}, err
 	}
 
+	// The run script removes the marker when the TUI exits, even if this
+	// command was stopped; the defer is the fallback for every other path.
 	marker := paths.Attached(rec.Base)
+	req.Cleanup = []string{marker}
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		return AttachResult{}, err
 	}
@@ -75,15 +79,16 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 		return AttachResult{}, err
 	}
 	d.Log(Ok("attached to " + rec.Window))
-	if err := runAttached(ctx, req, d, cur.Spawner == "rex" && !tty); err != nil {
-		return AttachResult{}, err
+	res := AttachResult{Window: rec.Window}
+	exited, err := runAttached(ctx, req, d, cur.Spawner == "rex" && !tty)
+	if err != nil || !exited {
+		return res, err
 	}
 	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return AttachResult{}, err
+		return res, err
 	}
-
-	res := AttachResult{Window: rec.Window}
-	if cur, err = findJob(repo, id); err != nil || cur.Stage != job.StageNeedsHuman {
+	// Only a stopped failure is unblocked; anything else is left as it is.
+	if cur, err = findJob(repo, id); err != nil || cur.Stage != job.StageNeedsHuman || cur.WaitingFor != job.WaitFailure {
 		return res, err
 	}
 	if res.Problem = outputProblem(rec, cfg, paths); res.Problem != "" {
@@ -132,20 +137,24 @@ func attachRequest(j job.Job, rec job.AgentRecord, cfg config.Config, paths job.
 }
 
 // runAttached runs the TUI and returns when it exits: in a rex tab when
-// inTab, else in this terminal.
-func runAttached(ctx context.Context, req proc.SpawnRequest, d deps.Deps, inTab bool) error {
+// inTab, else in this terminal. exited is false when Ctrl-C stopped the wait
+// on a rex tab, which keeps running.
+func runAttached(ctx context.Context, req proc.SpawnRequest, d deps.Deps, inTab bool) (exited bool, err error) {
 	if !inTab {
 		if _, err := proc.WriteRunScript(d.Self, req); err != nil {
-			return err
+			return false, err
 		}
 		_, err := d.RunTTY(ctx, []string{"bash", req.ScriptFile}, req.Cwd)
-		return err
+		return err == nil, err
 	}
 	if err := d.Spawner.Start(ctx, req); err != nil {
-		return err
+		return false, err
 	}
+	// Ctrl-C stops only the wait: the deferred cleanup runs, the tab stays.
+	wait, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
 	gone := false
-	_, err := proc.WaitForFile(ctx, func() bool {
+	_, err = proc.WaitForFile(wait, func() bool {
 		if gone {
 			return true
 		}
@@ -165,7 +174,10 @@ func runAttached(ctx context.Context, req proc.SpawnRequest, d deps.Deps, inTab 
 			return nil
 		},
 	})
-	return err
+	if err != nil && ctx.Err() == nil {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // outputProblem is why rec's output doesn't settle its step, or "".

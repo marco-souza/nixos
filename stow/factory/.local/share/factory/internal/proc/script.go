@@ -30,6 +30,8 @@ type SpawnRequest struct {
 	// Interactive runs Command directly on the terminal, with no tee and no
 	// tail, so a TUI keeps its terminal.
 	Interactive bool
+	// Cleanup are files the script removes after it writes the done file.
+	Cleanup []string
 }
 
 // Spawner starts agents and the driver in the background.
@@ -80,6 +82,13 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 		lines = append(lines, req.Command+" 2>&1 | tee -a "+Shq(req.LogFile)+tail, `status="${PIPESTATUS[0]}"`)
 	}
 	lines = append(lines, "rm -rf "+tmp, `echo "$status" > `+Shq(req.DoneFile))
+	if len(req.Cleanup) > 0 {
+		quoted := make([]string, len(req.Cleanup))
+		for i, f := range req.Cleanup {
+			quoted[i] = Shq(f)
+		}
+		lines = append(lines, "rm -f "+strings.Join(quoted, " "))
+	}
 	script := strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(req.ScriptFile, []byte(script), 0o600); err != nil {
 		return "", err
