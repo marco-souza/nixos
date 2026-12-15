@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,7 +18,32 @@ import (
 
 func TestMain(m *testing.M) {
 	testkit.ClearGitEnv()
-	os.Exit(m.Run())
+	os.Exit(run(m))
+}
+
+// run puts a `rex` that exits 99 first on PATH: the commands use the real
+// app.MakeDeps, and no test may ever reach the user's rex.
+func run(m *testing.M) int {
+	dir, err := os.MkdirTemp("", "factory-cli-")
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	if err := os.WriteFile(filepath.Join(dir, "rex"), []byte("#!/bin/sh\nexit 99\n"), 0o700); err != nil { //nolint:gosec // an executable stub
+		panic(err)
+	}
+	if err := os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
+		panic(err)
+	}
+	return m.Run()
+}
+
+func TestRexIsStubbed(t *testing.T) {
+	out, err := exec.CommandContext(t.Context(), "rex", "whoami", "--json").CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 99 {
+		t.Fatalf("rex: %v, %q; want the stub's exit 99", err, out)
+	}
 }
 
 // factory runs the CLI in repo and returns its exit code and both streams.
@@ -117,5 +144,21 @@ func TestNewWithoutFeatureAndTailBadFormat(t *testing.T) {
 	}
 	if code, _, errOut := factory(t, r.Repo, "tail", "--format", "x"); code != 1 || !strings.Contains(errOut, "usage: factory tail") {
 		t.Fatalf("tail: code %d, err %q", code, errOut)
+	}
+}
+
+func TestAttachIsWired(t *testing.T) {
+	r := testkit.TempRepo(t)
+	var out bytes.Buffer
+	if code := Execute(context.Background(), []string{"--help"}, &out, &out); code != 0 || !strings.Contains(out.String(), "\n  attach ") {
+		t.Fatalf("--help: code %d, out %q", code, out.String())
+	}
+	seedJob(t, r.Repo, func(*job.Job) {})
+	code, _, errOut := factory(t, r.Repo, "attach", "demo")
+	if code != 1 || !strings.Contains(errOut, "factory: demo has no agent to attach to") {
+		t.Fatalf("attach: code %d, err %q", code, errOut)
+	}
+	if code, _, _ := factory(t, r.Repo, "attach"); code != 1 {
+		t.Fatalf("attach without a job: code %d", code)
 	}
 }

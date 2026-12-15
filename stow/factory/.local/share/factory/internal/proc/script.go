@@ -124,17 +124,27 @@ type WaitOptions struct {
 	Poll    time.Duration
 	Sleep   func(ctx context.Context, d time.Duration) error
 	Now     func() time.Time
+	// Paused, while it returns true, stops the time from counting toward
+	// Timeout. Nil: never paused.
+	Paused func() bool
 }
 
 // WaitForFile checks pred first, then every Poll until Timeout has passed. It
 // reports whether pred became true; the error is ctx's.
 func WaitForFile(ctx context.Context, pred func() bool, o WaitOptions) (bool, error) {
-	start := o.Now()
+	last := o.Now()
+	var counted time.Duration
 	for {
 		if pred() {
 			return true, nil
 		}
-		if o.Now().Sub(start) >= o.Timeout {
+		// The time since the last check counts unless the wait is paused now.
+		now := o.Now()
+		if o.Paused == nil || !o.Paused() {
+			counted += now.Sub(last)
+		}
+		last = now
+		if counted >= o.Timeout {
 			return false, nil
 		}
 		if err := o.Sleep(ctx, o.Poll); err != nil {

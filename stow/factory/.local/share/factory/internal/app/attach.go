@@ -1,0 +1,192 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/marco-souza/nixos/stow/factory/internal/config"
+	"github.com/marco-souza/nixos/stow/factory/internal/deps"
+	"github.com/marco-souza/nixos/stow/factory/internal/handoff"
+	"github.com/marco-souza/nixos/stow/factory/internal/harness"
+	"github.com/marco-souza/nixos/stow/factory/internal/job"
+	"github.com/marco-souza/nixos/stow/factory/internal/machine"
+	"github.com/marco-souza/nixos/stow/factory/internal/proc"
+)
+
+// attachPoll is how often attach checks whether the TUI in a rex tab exited.
+const attachPoll = time.Second
+
+// AttachResult is how a factory attach ended.
+type AttachResult struct {
+	Window string
+	// Settled: the job was in needs-human, the agent's output now passes,
+	// and the job resumes.
+	Settled bool
+	// Problem is why the output of a needs-human job still fails.
+	Problem string
+}
+
+// Attach hands an agent's harness session to the human: it stops the agent
+// and opens the interactive TUI on its session, in a focused rex tab or, for
+// a process job or with tty, in this terminal. The TUI writes the agent's
+// done file, so a waiting driver picks it up. A job in needs-human is
+// checked here instead: a passing output unblocks it.
+func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool) (AttachResult, error) {
+	cur, err := findJob(repo, id)
+	if err != nil {
+		return AttachResult{}, err
+	}
+	paths := job.NewPaths(repo, id)
+	rec, ok := job.LatestAgentRecord(paths, func(a job.AgentRecord) bool { return window == "" || a.Window == window })
+	switch {
+	case !ok && window == "":
+		return AttachResult{}, &machine.CommandError{Msg: fmt.Sprintf("%s has no agent to attach to", id)}
+	case !ok:
+		return AttachResult{}, &machine.CommandError{Msg: fmt.Sprintf("%s has no agent %s (see: factory status %s)", id, window, id)}
+	case rec.SessionID == "":
+		return AttachResult{}, &machine.CommandError{Msg: fmt.Sprintf("%s has no session to open", rec.Window)}
+	}
+	cfg, err := config.Load(repo)
+	if err != nil {
+		return AttachResult{}, err
+	}
+	req, err := attachRequest(cur, rec, cfg, paths, repo, d)
+	if err != nil {
+		return AttachResult{}, err
+	}
+
+	marker := paths.Attached(rec.Base)
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		return AttachResult{}, err
+	}
+	// Never left behind: a waiting driver would wait without a timeout.
+	defer func() { _ = os.Remove(marker) }()
+	if d.Spawner.IsAlive(id, rec.Window) {
+		d.Spawner.Kill(id, rec.Window)
+	}
+	if err := os.Remove(rec.Done); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return AttachResult{}, err
+	}
+	d.Log(Ok("attached to " + rec.Window))
+	if err := runAttached(ctx, req, d, cur.Spawner == "rex" && !tty); err != nil {
+		return AttachResult{}, err
+	}
+	if err := os.Remove(marker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return AttachResult{}, err
+	}
+
+	res := AttachResult{Window: rec.Window}
+	if cur, err = findJob(repo, id); err != nil || cur.Stage != job.StageNeedsHuman {
+		return res, err
+	}
+	if res.Problem = outputProblem(rec, cfg, paths); res.Problem != "" {
+		return res, nil
+	}
+	file := paths.Decision(len(cur.Decisions) + 1)
+	next, err := transition(repo, id, machine.Command{Kind: machine.CmdUnblock, File: file}, d, nil)
+	if err != nil {
+		return res, err
+	}
+	text := "# Decision for " + id + "\n\nSettled by hand in factory attach " + rec.Window + ".\n"
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		return res, err
+	}
+	res.Settled = true
+	return res, restartDriver(next, d, repo)
+}
+
+// attachRequest is the interactive run of rec's session, with the role's
+// harness settings resolved as for the agent itself.
+func attachRequest(j job.Job, rec job.AgentRecord, cfg config.Config, paths job.Paths, repo string, d deps.Deps) (proc.SpawnRequest, error) {
+	role, err := harness.LoadRole(d.Roles, rec.Role)
+	if err != nil {
+		return proc.SpawnRequest{}, err
+	}
+	h, err := harness.Resolve(role, j.Harness, cfg)
+	if err != nil {
+		return proc.SpawnRequest{}, err
+	}
+	files := harness.Files{System: rec.System, Task: rec.Task, SessionID: rec.SessionID, Harness: h.Harness}
+	command, err := harness.InteractiveCommand(role, h, files, paths.JobDir)
+	if err != nil {
+		return proc.SpawnRequest{}, err
+	}
+	return proc.SpawnRequest{
+		JobID:       j.ID,
+		Window:      rec.Window,
+		Cwd:         rec.Cwd,
+		Command:     command,
+		ScriptFile:  rec.Script + ".attach.sh",
+		LogFile:     rec.Log,
+		DoneFile:    rec.Done,
+		Env:         map[string]string{"FACTORY_JOB": j.ID, "FACTORY_WINDOW": rec.Window, "FACTORY_REPO": repo},
+		Interactive: true,
+	}, nil
+}
+
+// runAttached runs the TUI and returns when it exits: in a rex tab when
+// inTab, else in this terminal.
+func runAttached(ctx context.Context, req proc.SpawnRequest, d deps.Deps, inTab bool) error {
+	if !inTab {
+		if _, err := proc.WriteRunScript(d.Self, req); err != nil {
+			return err
+		}
+		_, err := d.RunTTY(ctx, []string{"bash", req.ScriptFile}, req.Cwd)
+		return err
+	}
+	if err := d.Spawner.Start(ctx, req); err != nil {
+		return err
+	}
+	gone := false
+	_, err := proc.WaitForFile(ctx, func() bool {
+		if gone {
+			return true
+		}
+		_, err := os.Stat(req.DoneFile)
+		return err == nil
+	}, proc.WaitOptions{
+		// The human takes as long as they like.
+		Timeout: math.MaxInt64,
+		Poll:    attachPoll,
+		Now:     d.Now,
+		// A tab closed without the done file will never write one.
+		Sleep: func(ctx context.Context, dur time.Duration) error {
+			if d.Spawner.IsAlive(req.JobID, req.Window) {
+				return d.Sleep(ctx, dur)
+			}
+			gone = true
+			return nil
+		},
+	})
+	return err
+}
+
+// outputProblem is why rec's output doesn't settle its step, or "".
+func outputProblem(rec job.AgentRecord, cfg config.Config, paths job.Paths) string {
+	name := rec.Output
+	if rel, err := filepath.Rel(paths.JobDir, rec.Output); err == nil && !strings.HasPrefix(rel, "..") {
+		name = rel
+	}
+	data, err := os.ReadFile(rec.Output)
+	switch {
+	case err != nil:
+		return "no output at " + name
+	case strings.TrimSpace(string(data)) == "":
+		return name + ": empty"
+	}
+	c := handoff.CheckOutput(handoff.Kind(rec.Kind), string(data), cfg)
+	switch {
+	case !c.OK:
+		return name + ": " + c.Problem
+	case c.Verdict == "BLOCKED":
+		return name + ": still BLOCKED"
+	}
+	return ""
+}

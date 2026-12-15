@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/testkit"
 )
@@ -180,5 +182,49 @@ func TestRunScriptScratch(t *testing.T) {
 func TestShq(t *testing.T) {
 	if got := Shq("it's"); got != `'it'\''s'` {
 		t.Errorf("got %s", got)
+	}
+}
+
+func TestWaitPaused(t *testing.T) {
+	start := time.Unix(0, 0)
+	now := start
+	o := WaitOptions{
+		Timeout: 10 * time.Second, Poll: time.Second, Now: func() time.Time { return now },
+		Sleep:  func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil },
+		Paused: func() bool { return now.Sub(start) <= 15*time.Second },
+	}
+	// Done at 20 s: 15 s paused, 5 s counted.
+	ok, err := WaitForFile(context.Background(), func() bool { return now.Sub(start) >= 20*time.Second }, o)
+	if err != nil || !ok {
+		t.Fatalf("got %v, %v; want done: the paused time does not count", ok, err)
+	}
+	// Once the pause ends, the timeout runs: 10 s after the first 15 s.
+	now = start
+	if ok, _ := WaitForFile(context.Background(), func() bool { return false }, o); ok {
+		t.Error("want timeout")
+	}
+	if got := now.Sub(start); got != 25*time.Second {
+		t.Errorf("timed out at %v, want 25s", got)
+	}
+}
+
+func TestRunTTY(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := RunTTY(context.Background(), []string{"sh", "-c", "pwd -P > out; exit 3"}, dir)
+	if err != nil || code != 3 {
+		t.Fatalf("got %d, %v; want 3", code, err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(got)) != dir {
+		t.Errorf("ran in %q, want %q", got, dir)
+	}
+	if _, err := RunTTY(context.Background(), []string{"/no/such/binary"}, dir); err == nil {
+		t.Error("want a start error")
 	}
 }

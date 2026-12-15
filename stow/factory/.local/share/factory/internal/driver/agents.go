@@ -58,7 +58,9 @@ type agentSpec struct {
 
 // attempt is a started agent.
 type attempt struct {
-	spec       agentSpec
+	spec agentSpec
+	// base names the attempt's files in run/, such as builder-general-2.
+	base       string
 	window     string
 	req        proc.SpawnRequest
 	timeoutMin int
@@ -412,7 +414,7 @@ func (r *run) startAgent(ctx context.Context, s agentSpec, mayResume bool) (*att
 		_ = r.update(func(j *job.Job) { j.Running = slices.DeleteFunc(j.Running, func(w string) bool { return w == window }) })
 		return nil, err
 	}
-	return &attempt{spec: s, window: window, req: req, timeoutMin: h.TimeoutMin, stopBeat: stopBeat}, nil
+	return &attempt{spec: s, base: name, window: window, req: req, timeoutMin: h.TimeoutMin, stopBeat: stopBeat}, nil
 }
 
 // uniq drops repeated paths, keeping the first.
@@ -469,6 +471,12 @@ func (r *run) heartbeat(window, logFile string, h config.Harness) func() {
 func (r *run) finishAgent(ctx context.Context, a *attempt) (agentResult, error) {
 	id := r.snapshot().ID
 	gone := false
+	// While a human is attached (factory attach), the agent was killed on
+	// purpose and its TUI writes the done file: no timeout, and no gone.
+	attached := func() bool {
+		_, err := os.Stat(r.paths.Attached(a.base))
+		return err == nil
+	}
 	ok, err := proc.WaitForFile(ctx, func() bool {
 		if gone {
 			return true
@@ -479,9 +487,10 @@ func (r *run) finishAgent(ctx context.Context, a *attempt) (agentResult, error) 
 		Timeout: time.Duration(a.timeoutMin) * time.Minute,
 		Poll:    pollInterval,
 		Now:     r.deps.Now,
+		Paused:  attached,
 		// A window that vanished without its done file will never write one.
 		Sleep: func(ctx context.Context, d time.Duration) error {
-			if r.deps.Spawner.IsAlive(id, a.window) {
+			if attached() || r.deps.Spawner.IsAlive(id, a.window) {
 				return r.deps.Sleep(ctx, d)
 			}
 			gone = true

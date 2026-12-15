@@ -18,6 +18,9 @@ type Deps struct {
 	// Exec runs every git, gh, hook, setup and notify command.
 	Exec    proc.Runner
 	Spawner proc.Spawner
+	// RunTTY runs argv in dir on this terminal and returns its exit code:
+	// `factory attach` without rex. The error means only "could not start".
+	RunTTY func(ctx context.Context, argv []string, dir string) (int, error)
 	// Git and GH are built on Exec.
 	Git *git.Git
 	GH  *git.GitHub

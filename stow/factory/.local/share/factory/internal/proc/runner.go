@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Opts are the options of one command.
@@ -112,4 +114,31 @@ func Run(ctx context.Context, run Runner, argv []string, o Opts) (Result, error)
 		return r, err
 	}
 	return r, Check(argv, r)
+}
+
+// RunTTY runs argv in dir on this process's terminal (stdin, stdout and
+// stderr) and returns its exit code. The error means only that it could not
+// start. While it runs, this process ignores Ctrl-C and Ctrl-\: they belong
+// to the program on the terminal, which gets them from the terminal itself.
+func RunTTY(ctx context.Context, argv []string, dir string) (int, error) {
+	if len(argv) == 0 {
+		return 0, errors.New("empty command")
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	// Caught, not ignored: an ignored signal would stay ignored in the child.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT)
+	defer signal.Stop(sig)
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, nil
+	case errors.As(err, &exit):
+		return exit.ExitCode(), nil
+	default:
+		return 0, fmt.Errorf("run %s: %w", argv[0], err)
+	}
 }

@@ -634,3 +634,54 @@ func TestFailedStartLeavesNoRecord(t *testing.T) {
 		t.Errorf("record of an agent that never started: %v", err)
 	}
 }
+
+// attachSpawner starts agents that never finish on their own and whose
+// windows are dead at once, as when `factory attach` killed the agent.
+type attachSpawner struct {
+	proc.InlineSpawner
+	start func(req proc.SpawnRequest)
+}
+
+func (s attachSpawner) Start(_ context.Context, req proc.SpawnRequest) error {
+	s.start(req)
+	return nil
+}
+
+func TestAttachedAgentNotGone(t *testing.T) {
+	r := newAgentRun(t, nil)
+	s := builderSpec(r)
+	var req proc.SpawnRequest
+	r.deps.Spawner = attachSpawner{start: func(q proc.SpawnRequest) {
+		req = q
+		if err := os.WriteFile(r.paths.Attached("builder-general-1"), nil, 0o600); err != nil {
+			t.Error(err)
+		}
+	}}
+	// The human quits the TUI after a few polls, hours past the agent's
+	// timeout: the output and the done file land.
+	clock := testkit.NewFakeClock()
+	r.deps.Now = clock.Now
+	sleeps := 0
+	r.deps.Sleep = func(ctx context.Context, _ time.Duration) error {
+		if err := clock.Sleep(ctx, time.Hour); err != nil {
+			return err
+		}
+		if sleeps++; sleeps == 3 {
+			writeOK(t, s.Output)
+			if err := os.WriteFile(req.DoneFile, []byte("0\n"), 0o600); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	}
+	res, err := r.spawn(t.Context(), []agentSpec{s})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res[0].OK {
+		t.Fatalf("result = %+v, want OK", res[0])
+	}
+	if _, err := os.Stat(r.paths.AgentRecord("builder-general-2")); !os.IsNotExist(err) {
+		t.Errorf("the attached agent was retried: %v", err)
+	}
+}

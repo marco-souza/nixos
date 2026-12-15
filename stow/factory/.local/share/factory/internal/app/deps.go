@@ -1,5 +1,5 @@
 // Package app holds the operations behind the CLI commands: new, answer,
-// status, logs, approve, feedback, unblock, run and discard. They return
+// status, logs, approve, feedback, unblock, attach, run and discard. They return
 // results; the cli package prints them.
 package app
 
@@ -38,6 +38,7 @@ func MakeDeps(repo string, inline bool) (deps.Deps, error) {
 	return deps.Deps{
 		Exec:    exec,
 		Spawner: spawner,
+		RunTTY:  proc.RunTTY,
 		Git:     &git.Git{Exec: exec, Repo: repo},
 		GH:      &git.GitHub{Exec: exec, Repo: repo},
 		Roles:   factory.Roles,

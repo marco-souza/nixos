@@ -228,7 +228,8 @@ everything else is under `internal/`.
   reaped by `go cmd.Wait()`, and is killed by process group. Files that use
   those calls carry `//go:build unix`.
 - **Signals**: the CLI and `run --here` keep Go's defaults; only `dashboard`
-  shuts down gracefully.
+  shuts down gracefully, and `proc.RunTTY` (`attach` in this terminal) leaves
+  Ctrl-C and Ctrl-\ to the program it runs.
 - **Output**: human lines go to injected writers through `ui.Paint` or
   `ui.PaintTo`. Color has one rule, `tail.UseColor(w)`: `NO_COLOR` and
   `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.
