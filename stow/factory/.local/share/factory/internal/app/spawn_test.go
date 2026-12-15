@@ -454,3 +454,64 @@ func TestSpawnFailedStartLogsNothing(t *testing.T) {
 		t.Errorf("record of a child that never started: %v", err)
 	}
 }
+
+// A human attached to the child (factory attach <job> <child>) killed its
+// window on purpose: the parent's wait neither sees it gone nor counts the
+// time, and takes the output the human's TUI leaves.
+func TestSpawnAttachedChildPausesWait(t *testing.T) {
+	const window = "tech-discoverer.helper-1"
+	e := newSpawnEnv(t, "tech-discoverer")
+	marker := e.paths.Attached(window)
+	e.sp.act = func(proc.SpawnRequest) {
+		if err := os.WriteFile(marker, []byte("token"), 0o600); err != nil {
+			t.Error(err)
+		}
+		e.sp.mu.Lock()
+		e.sp.dead = map[string]bool{window: true}
+		e.sp.mu.Unlock()
+	}
+	now, sleeps := time.Now(), 0
+	e.d.Now = func() time.Time { return now }
+	e.d.Sleep = func(context.Context, time.Duration) error {
+		// helper times out after 30 min; the human takes 50.
+		now = now.Add(10 * time.Minute)
+		if sleeps++; sleeps == 5 {
+			e.answer(t, "Found it by hand.\n", "0")(proc.SpawnRequest{Window: window, DoneFile: filepath.Join(e.paths.DoneDir, window)})
+			if err := os.Remove(marker); err != nil {
+				t.Error(err)
+			}
+		}
+		return nil
+	}
+	text, err := Spawn(t.Context(), e.repo, "demo", "tech-discoverer", "helper", "Where is the router?", e.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "Found it by hand.\n" {
+		t.Errorf("text = %q", text)
+	}
+	if sleeps != 5 {
+		t.Errorf("slept %d times, want 5", sleeps)
+	}
+}
+
+// running counts an attached child, dead window and all, and never ends it.
+func TestRunningCountsAttachedChild(t *testing.T) {
+	e := newSpawnEnv(t, "tech-discoverer")
+	child := job.AgentRecord{
+		Base: "tech-discoverer.helper-1", Window: "tech-discoverer.helper-1", Role: "helper", Parent: "tech-discoverer",
+		Done: filepath.Join(e.paths.DoneDir, "tech-discoverer.helper-1"),
+	}
+	if err := job.SaveAgentRecord(e.paths.AgentRecord(child.Base), child); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.paths.Attached(child.Base), []byte("token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n := running(e.paths, "tech-discoverer", func(string) bool { return false }); n != 1 {
+		t.Errorf("running = %d, want 1", n)
+	}
+	if _, err := os.Stat(child.Done); !os.IsNotExist(err) {
+		t.Errorf("an attached child got a done file: %v", err)
+	}
+}

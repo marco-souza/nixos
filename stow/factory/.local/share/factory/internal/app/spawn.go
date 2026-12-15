@@ -76,7 +76,7 @@ func Spawn(ctx context.Context, repo, id, parent, role, task string, d deps.Deps
 	if err != nil {
 		return "", err
 	}
-	return waitChild(ctx, id, child, h.TimeoutMin, d)
+	return waitChild(ctx, id, child, paths, h.TimeoutMin, d)
 }
 
 // spawnRole is the role a subagent may run: a role file, not an include.
@@ -91,9 +91,9 @@ func spawnRole(roles fs.FS, name string) (harness.Role, error) {
 	return harness.Role{}, &machine.CommandError{Msg: "no role " + name}
 }
 
-// running counts parent's children that have no done file and are alive. A
-// dead one without a done file, whose spawn died with it, gets one, so it
-// never counts again.
+// running counts parent's children that have no done file and are alive or
+// attached. A dead one without a done file, whose spawn died with it, gets
+// one, so it never counts again; an attached one's TUI writes its own.
 func running(paths job.Paths, parent string, alive func(window string) bool) int {
 	files, _ := filepath.Glob(filepath.Join(paths.RunDir, "*.agent.json"))
 	n := 0
@@ -105,7 +105,7 @@ func running(paths job.Paths, parent string, alive func(window string) bool) int
 		if _, err := os.Stat(a.Done); !errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if alive(a.Window) {
+		if isAttached(paths, a.Base) || alive(a.Window) {
 			n++
 		} else {
 			markDone(a.Done)
@@ -195,8 +195,17 @@ func startChild(ctx context.Context, repo string, j job.Job, cfg config.Config, 
 	return rec, nil
 }
 
-// waitChild waits for the child's done file and returns its output.
-func waitChild(ctx context.Context, id string, c job.AgentRecord, timeoutMin int, d deps.Deps) (string, error) {
+// isAttached reports whether a human holds agent base (factory attach).
+func isAttached(paths job.Paths, base string) bool {
+	_, err := os.Stat(paths.Attached(base))
+	return err == nil
+}
+
+// waitChild waits for the child's done file and returns its output. As in the
+// driver, while a human is attached the child was killed on purpose and its
+// TUI writes the done file: the time doesn't count, and it is never gone.
+func waitChild(ctx context.Context, id string, c job.AgentRecord, paths job.Paths, timeoutMin int, d deps.Deps) (string, error) {
+	attached := func() bool { return isAttached(paths, c.Base) }
 	gone := false
 	ok, err := proc.WaitForFile(ctx, func() bool {
 		if gone {
@@ -208,9 +217,10 @@ func waitChild(ctx context.Context, id string, c job.AgentRecord, timeoutMin int
 		Timeout: time.Duration(timeoutMin) * time.Minute,
 		Poll:    spawnPoll,
 		Now:     d.Now,
+		Paused:  attached,
 		// A window that vanished without its done file will never write one.
 		Sleep: func(ctx context.Context, dur time.Duration) error {
-			if d.Spawner.IsAlive(id, c.Window) {
+			if attached() || d.Spawner.IsAlive(id, c.Window) {
 				return d.Sleep(ctx, dur)
 			}
 			gone = true
