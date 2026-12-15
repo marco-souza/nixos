@@ -472,3 +472,50 @@ func TestResumeWithoutRecordRunsFresh(t *testing.T) {
 		t.Errorf("want a fresh start:\n%s", log)
 	}
 }
+
+// The build stage spawns one builder per plan task, in turn. After an unblock
+// only the stuck task's builder resumes; the next task's runs fresh.
+func TestUnblockResumesOnlyTheStuckSpawn(t *testing.T) {
+	var r *run
+	t1 := func() agentSpec { return builderSpec(r) }
+	t2 := func() agentSpec {
+		s := builderSpec(r)
+		s.Output = filepath.Join(r.paths.JobDir, "build-t2.md")
+		return s
+	}
+	r = newAgentRun(t, func(_ proc.SpawnRequest, task string) int {
+		switch {
+		case strings.Contains(task, "decision-1.md") && strings.Contains(task, t1().Output):
+			writeOK(t, t1().Output)
+		case strings.Contains(task, t2().Output):
+			writeOK(t, t2().Output)
+		default:
+			return 1
+		}
+		return 0
+	})
+	failThenUnblock(t, r)
+	stuck := loadRecord(t, r, "builder-general-2")
+	for _, s := range []agentSpec{t1(), t2()} {
+		res, err := r.spawn(t.Context(), []agentSpec{s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res[0].OK {
+			t.Fatalf("%s: %s", s.Output, res[0].Problem)
+		}
+	}
+	if got := loadRecord(t, r, "builder-general-3"); got.SessionID != stuck.SessionID {
+		t.Errorf("T1 session ID = %q, want the stuck one, %q", got.SessionID, stuck.SessionID)
+	}
+	if got := loadRecord(t, r, "builder-general-4"); got.SessionID == stuck.SessionID || !uuidRE.MatchString(got.SessionID) {
+		t.Errorf("T2 session ID = %q, want a new one", got.SessionID)
+	}
+	log := activity(t, r)
+	if !strings.Contains(log, "start builder-general-4 (claude") || strings.Contains(log, "resume builder-general-4") {
+		t.Errorf("T2 did not start fresh:\n%s", log)
+	}
+	if got := r.snapshot().ResumeWith; got != "" {
+		t.Errorf("ResumeWith = %q after the stuck spawn, want it cleared", got)
+	}
+}

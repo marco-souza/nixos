@@ -195,6 +195,14 @@ func (r *run) spawn(ctx context.Context, specs []agentSpec) ([]agentResult, erro
 		}
 		first[i] = a
 	}
+	// Only the stuck step resumes: the first spawn that starts an agent after
+	// an unblock. Later spawns of the visit, like the next plan task, run fresh.
+	if slices.ContainsFunc(first, func(a *attempt) bool { return a != nil }) && r.snapshot().ResumeWith != "" {
+		if err := r.update(func(j *job.Job) { j.ResumeWith = "" }); err != nil {
+			r.stopStarted(first)
+			return nil, err
+		}
+	}
 	results := make([]agentResult, len(specs))
 	errs := make([]error, len(specs))
 	var wg sync.WaitGroup
