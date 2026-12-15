@@ -138,7 +138,7 @@ func route(j *job.Job, o Outcome, lim Limits) error {
 	case job.StageBuild:
 		if o.Verdict == upsizeVerdict {
 			if j.Small() {
-				upsize(j)
+				upsize(j, o)
 			} else {
 				unexpected(j, o)
 			}
@@ -218,7 +218,7 @@ func buildJudge(j *job.Job, o Outcome, lim Limits) {
 			unexpected(j, o)
 			return
 		}
-		upsize(j)
+		upsize(j, o)
 	default:
 		unexpected(j, o)
 	}
@@ -271,8 +271,15 @@ func discoveryLoop(j *job.Job, to job.Stage, lim Limits) {
 const upsizeVerdict = "UPSIZE"
 
 // upsize moves a small job to the large workflow at tech-discovery, in the
-// same cycle and trip, on the same branch.
-func upsize(j *job.Job) {
+// same cycle and trip, on the same branch. The planner's Inputs become the
+// file that says why: the judge's verdict, or the builder's notes. A build
+// UPSIZE on trip 1 keeps this cycle's feedback instead, which nothing else
+// carries. An earlier trip's findings never go on: this trip's builder had
+// them already.
+func upsize(j *job.Job, o Outcome) {
+	if o.Stage == job.StageBuildJudge || j.Trip > 1 || j.ReasonFile == "" {
+		j.ReasonFile = o.ReasonFile
+	}
 	j.Size = job.SizeLarge
 	j.HeldEscalation = false
 	goTo(j, job.StageTechDiscovery)

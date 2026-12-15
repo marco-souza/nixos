@@ -760,8 +760,13 @@ func TestSmallBuildSingleBuilder(t *testing.T) {
 				}
 				o.Reason = ""
 			}
-			if !reflect.DeepEqual(o, c.want) {
-				t.Errorf("outcome = %+v, want %+v", o, c.want)
+			want := c.want
+			if want.Verdict == "UPSIZE" {
+				// The reason reaches the planner in the build notes.
+				want.ReasonFile = r.out(handoff.Build, "")
+			}
+			if !reflect.DeepEqual(o, want) {
+				t.Errorf("outcome = %+v, want %+v", o, want)
 			}
 			if len(tasks) == 0 {
 				t.Fatal("no builder ran")

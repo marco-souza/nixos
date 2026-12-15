@@ -342,7 +342,7 @@ func buildSmall(ctx context.Context, r *run) (machine.Outcome, error) {
 			return failed(job.StageBuild, fmt.Sprintf("%s: %s %s", role, id, blockedLine(res.Text))), nil
 		case res.Verdict == "UPSIZE":
 			o := done(job.StageBuild)
-			o.Verdict, o.Reason = res.Verdict, handoff.UpsizeReason(res.Text)
+			o.Verdict, o.Reason, o.ReasonFile = res.Verdict, handoff.UpsizeReason(res.Text), r.out(handoff.Build, "")
 			return o, nil
 		}
 		// Recorded before the push, so a failed push retries the push, not the builder.

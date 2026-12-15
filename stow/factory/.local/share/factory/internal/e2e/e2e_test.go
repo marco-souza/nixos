@@ -1001,6 +1001,7 @@ func TestSmallUpsize(t *testing.T) {
 	act := strings.Join(w.activity(), "\n")
 	contains(t, "activity", act, "build → tech-discovery (UPSIZE)")
 	contains(t, "activity", act, "upsize: The change needs a design: it touches every service.")
+	contains(t, "planner task", w.task("planner-1"), "Inputs: "+filepath.Join(w.paths.TripDir(1), "build.md"))
 	for _, role := range []string{"tech-discoverer", "designer", "planner", "test-planner", "validator-e2e"} {
 		if !slices.Contains(w.ran(), role) {
 			t.Errorf("%s never ran after the upsize: %v", role, w.ran())

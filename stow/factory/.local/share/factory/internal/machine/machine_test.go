@@ -633,6 +633,12 @@ func TestRouteSmall(t *testing.T) {
 	upsize := func(st job.Stage) Outcome {
 		return done(st, verdict("UPSIZE"), reasonFile("/why.md"), func(o *Outcome) { o.Reason = "needs a design" })
 	}
+	// noFile is an UPSIZE outcome without its verdict file.
+	noFile := func(o Outcome) Outcome { o.ReasonFile = ""; return o }
+	feedback := func(j *job.Job) { j.ReasonFile = "/feedback-1.md" }
+	trip2 := func(j *job.Job) {
+		j.Trip, j.Trips, j.ReasonFile = 2, []job.TripRecord{rec(1, 1), rec(1, 2)}, "/trip-1/build-judge.md"
+	}
 	atCap := func(j *job.Job) { j.Trip, j.Trips = 3, []job.TripRecord{rec(1, 1), rec(1, 2), rec(1, 3)} }
 	cases := []struct {
 		name  string
@@ -683,13 +689,33 @@ func TestRouteSmall(t *testing.T) {
 		},
 		{
 			"judge UPSIZE → tech-discovery, large, same cycle and trip", smallTrip(in(job.StageBuildJudge), func(j *job.Job) { j.Branch = "fea/x" }), upsize(job.StageBuildJudge),
-			map[string]any{"stage": "tech-discovery", "size": "large", "cycle": 1, "trip": 1, "branch": "fea/x", "waitingFor": nada, "reason": nada},
+			map[string]any{"stage": "tech-discovery", "size": "large", "cycle": 1, "trip": 1, "branch": "fea/x", "waitingFor": nada, "reason": nada, "reasonFile": "/why.md"},
 			[]job.TripRecord{withJudge(rec(1, 1), "UPSIZE", "")},
 		},
 		{
-			"build UPSIZE → tech-discovery, large", smallTrip(in(job.StageBuild)), upsize(job.StageBuild),
-			map[string]any{"stage": "tech-discovery", "size": "large", "cycle": 1, "trip": 1, "reason": nada},
+			"trip 2, judge UPSIZE after CHANGES: the UPSIZE file, not trip 1's findings", smallTrip(in(job.StageBuildJudge), trip2), upsize(job.StageBuildJudge),
+			map[string]any{"stage": "tech-discovery", "trip": 2, "reasonFile": "/why.md"},
+			[]job.TripRecord{rec(1, 1), withJudge(rec(1, 2), "UPSIZE", "")},
+		},
+		{
+			"build UPSIZE → tech-discovery, large, with the build notes", smallTrip(in(job.StageBuild)), upsize(job.StageBuild),
+			map[string]any{"stage": "tech-discovery", "size": "large", "cycle": 1, "trip": 1, "reason": nada, "reasonFile": "/why.md"},
 			[]job.TripRecord{rec(1, 1)},
+		},
+		{
+			"build UPSIZE on trip 1 keeps this cycle's feedback", smallTrip(in(job.StageBuild), feedback), upsize(job.StageBuild),
+			map[string]any{"stage": "tech-discovery", "reasonFile": "/feedback-1.md"},
+			nil,
+		},
+		{
+			"build UPSIZE on trip 2 drops trip 1's findings", smallTrip(in(job.StageBuild), trip2), upsize(job.StageBuild),
+			map[string]any{"stage": "tech-discovery", "reasonFile": "/why.md"},
+			nil,
+		},
+		{
+			"build UPSIZE on trip 2 without notes clears trip 1's findings", smallTrip(in(job.StageBuild), trip2), noFile(upsize(job.StageBuild)),
+			map[string]any{"stage": "tech-discovery", "reasonFile": nada},
+			nil,
 		},
 		{
 			"rebase → human-review", smallTrip(in(job.StageRebase)), done(job.StageRebase),
