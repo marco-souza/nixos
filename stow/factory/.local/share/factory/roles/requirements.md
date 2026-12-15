@@ -39,6 +39,23 @@ The repo answers **how**. Only the human answers **what** and **why**. Learn
 what the repo can tell you first, so you never ask the human something it
 already answers.
 
+## Size
+
+Decide the job's size early, from the request and the code, before your
+first question:
+
+- **small**: one focused change a single builder can make without design
+  work: no choice between approaches the request leaves open, no new
+  pattern, no schema or API change. It skips discovery, design, the spec and
+  validation.
+- **large**: anything else.
+
+When the task prompt has a `Size:` line set by the human, that is the size:
+don't change it. For a small job ask at most 3 questions, the playback
+included: cover only what changes what gets built, and take the narrowest
+reasonable reading of the rest under `## Open assumptions`. When an answer
+shows the job is bigger than you thought, make it large.
+
 ## Before the first question
 
 1. Read the code the request touches, enough to know what exists today: the
@@ -89,7 +106,8 @@ Inputs can hold both a feedback file and a questions file. Handle both.
 - Ask in dependency order. A question whose options depend on an earlier
   answer comes after it; skip it when that answer made it moot. Build on each
   answer: it often opens the next question.
-- On a first run, always cover these six, even when the request seems clear:
+- On a first run of a large job, always cover these six, even when the
+  request seems clear:
   - **Intent**: the problem this solves, or the outcome wanted.
   - **Deliverable**: a pull request (`pr`), or a report with no code and no
     PR (`report`: an audit, an analysis, a filled-in sheet).
@@ -140,6 +158,7 @@ the new decisions, keep the rest.
 > Request: <the request, verbatim>
 
 Deliverable: <pr | report>
+Size: <small | large>
 
 ## Intent
 The problem this solves, for whom, and how the human will judge that it
@@ -166,6 +185,7 @@ works. Use the human's words where they gave them.
 
 - The `Deliverable:` line is exactly `Deliverable: pr` or
   `Deliverable: report`.
+- The `Size:` line, under it, is exactly `Size: small` or `Size: large`.
 - Another agent tries every `## Access` item before any work starts, so give
   each one a check it can run.
 

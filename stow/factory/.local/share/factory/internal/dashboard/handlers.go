@@ -669,13 +669,22 @@ func (s *Server) newJob(w http.ResponseWriter, r *http.Request) {
 		fail(w, &machine.CommandError{Msg: "say what to build"})
 		return
 	}
+	argv := []string{s.deps.Self, "new", "--repo", s.repo}
+	switch size := r.FormValue("size"); job.Size(size) {
+	case "":
+	case job.SizeSmall, job.SizeLarge:
+		argv = append(argv, "--"+size)
+	default:
+		fail(w, &machine.CommandError{Msg: fmt.Sprintf("unknown size %q: auto, small or large", size)})
+		return
+	}
+	argv = append(argv, "--", feature)
 	s.mu.Lock()
 	s.nextID++
 	id := s.nextID
 	s.mu.Unlock()
 	name := fmt.Sprintf("%s-%d.log", s.deps.Now().Format("060102-150405"), id)
 	log := filepath.Join(job.NewPaths(s.repo, "").FactoryDir, "new", name)
-	argv := []string{s.deps.Self, "new", "--repo", s.repo, "--", feature}
 	if err := s.deps.Spawner.Detach(argv, s.repo, log); err != nil {
 		fail(w, err)
 		return

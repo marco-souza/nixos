@@ -158,14 +158,19 @@ func blockedLine(text string) string {
 }
 
 // requirements: the grill wrote and checked the doc; this takes the
-// deliverable it settled.
+// deliverable and the size it settled. A size from `factory new` wins.
 func requirements(_ context.Context, r *run) (machine.Outcome, error) {
 	text, err := readFile(r.out(handoff.Requirements, ""))
 	if err != nil {
 		return machine.Outcome{}, err
 	}
-	d := handoff.ParseRequirements(text).Deliverable
-	if err := r.update(func(j *job.Job) { j.Deliverable = d }); err != nil {
+	doc := handoff.ParseRequirements(text)
+	if err := r.update(func(j *job.Job) {
+		j.Deliverable = doc.Deliverable
+		if j.Size == "" {
+			j.Size = doc.Size
+		}
+	}); err != nil {
 		return machine.Outcome{}, err
 	}
 	return done(job.StageRequirements), nil
@@ -300,9 +305,70 @@ func planning(ctx context.Context, r *run) (machine.Outcome, error) {
 	return done(job.StagePlanning), nil
 }
 
+// smallAssignment is the one task of a small job's build.
+const smallAssignment = "Small job: build the requirements as one task, T1. Plan it yourself; there is no spec."
+
+// buildSmall runs one builder on the requirements as task T1, then pushes
+// and opens the draft PR. The builder may answer UPSIZE instead.
+func buildSmall(ctx context.Context, r *run) (machine.Outcome, error) {
+	const id, role = "T1", "builder-general"
+	if trips := r.snapshot().Trips; len(trips) > 0 && slices.Contains(trips[len(trips)-1].Built, id) {
+		r.note("skip " + id + ": already built")
+	} else {
+		target, err := r.browserTarget(role, 0)
+		if err != nil {
+			return machine.Outcome{}, err
+		}
+		section := regexp.MustCompile(`(?m)^## ` + id + `\b`)
+		check := func(text string) handoff.Check {
+			c := handoff.CheckOutputWith(handoff.Build, text, r.cfg, r.checkOptions())
+			if !c.OK || c.Verdict == "UPSIZE" || section.MatchString(text) {
+				return c
+			}
+			return handoff.Check{Problem: fmt.Sprintf("no %q section", "## "+id)}
+		}
+		rs, err := r.spawn(ctx, []agentSpec{{
+			Role: role, Kind: handoff.Build, Output: r.out(handoff.Build, ""), Assignment: smallAssignment,
+			Inputs: present(r.out(handoff.Requirements, ""), r.snapshot().ReasonFile),
+			Target: target, Check: check, NoResume: true,
+		}})
+		if err != nil {
+			return machine.Outcome{}, err
+		}
+		switch res := rs[0]; {
+		case !res.OK:
+			return failed(job.StageBuild, res.Problem), nil
+		case res.Verdict == "BLOCKED":
+			return failed(job.StageBuild, fmt.Sprintf("%s: %s %s", role, id, blockedLine(res.Text))), nil
+		case res.Verdict == "UPSIZE":
+			o := done(job.StageBuild)
+			o.Verdict, o.Reason = res.Verdict, handoff.UpsizeReason(res.Text)
+			return o, nil
+		}
+		// Recorded before the push, so a failed push retries the push, not the builder.
+		if err := r.setTrip(func(t *job.TripRecord) { t.Built = append(t.Built, id) }); err != nil {
+			return machine.Outcome{}, err
+		}
+	}
+	if err := r.push(ctx, false); err != nil {
+		return machine.Outcome{}, err
+	}
+	if err := r.ensurePR(ctx); err != nil {
+		return machine.Outcome{}, err
+	}
+	if j := r.snapshot(); j.PR == "" {
+		return failed(job.StageBuild, fmt.Sprintf("build made no commits ahead of %s: nothing to open a PR for", j.Base)), nil
+	}
+	return done(job.StageBuild), nil
+}
+
 // build runs the plan's tasks one builder at a time, pushing after each, and
 // opens the draft PR at the first push that puts the branch ahead of its base.
+// A small job has no plan: see buildSmall.
 func build(ctx context.Context, r *run) (machine.Outcome, error) {
+	if r.snapshot().Small() {
+		return buildSmall(ctx, r)
+	}
 	specText, err := readFile(r.out(handoff.Spec, ""))
 	if err != nil {
 		return machine.Outcome{}, err
@@ -380,12 +446,17 @@ func build(ctx context.Context, r *run) (machine.Outcome, error) {
 	return done(job.StageBuild), nil
 }
 
+// review runs the spec's lenses; a small job, which has no spec, gets the
+// code lens only.
 func review(ctx context.Context, r *run) (machine.Outcome, error) {
-	specText, err := readFile(r.out(handoff.Spec, ""))
-	if err != nil {
-		return machine.Outcome{}, err
+	lenses := []string{"code"}
+	if !r.snapshot().Small() {
+		specText, err := readFile(r.out(handoff.Spec, ""))
+		if err != nil {
+			return machine.Outcome{}, err
+		}
+		lenses = handoff.ParsePlan(specText).Lenses
 	}
-	lenses := handoff.ParsePlan(specText).Lenses
 	if err := r.setTrip(func(t *job.TripRecord) {
 		t.Reviews = pending(lenses, t.Reviews)
 	}); err != nil {
@@ -448,6 +519,9 @@ func judge(ctx context.Context, r *run, st job.Stage, kind handoff.Kind, assignm
 	o.Verdict = res.Verdict
 	o.ReasonFile = output
 	o.QuestionsFile = output
+	if res.Verdict == "UPSIZE" {
+		o.Reason = handoff.UpsizeReason(res.Text)
+	}
 	return o, nil
 }
 
@@ -459,8 +533,12 @@ func validationFile(name string) bool {
 }
 
 func buildJudge(ctx context.Context, r *run) (machine.Outcome, error) {
-	return judge(ctx, r, job.StageBuildJudge, handoff.BuildJudge,
-		fmt.Sprintf("Judge trip %d: weigh the reviews against the spec.", r.snapshot().Trip), r.tripFiles(reviewFile.MatchString))
+	j := r.snapshot()
+	assignment := fmt.Sprintf("Judge trip %d: weigh the reviews against the spec.", j.Trip)
+	if j.Small() {
+		assignment = fmt.Sprintf("Small job: judge trip %d: weigh the review against the requirements; there is no spec.", j.Trip)
+	}
+	return judge(ctx, r, job.StageBuildJudge, handoff.BuildJudge, assignment, r.tripFiles(reviewFile.MatchString))
 }
 
 func testPlanning(ctx context.Context, r *run) (machine.Outcome, error) {

@@ -29,7 +29,7 @@ type Outcome struct {
 	HumanQuestions bool
 	ReasonFile     string
 	QuestionsFile  string
-	// Failed only.
+	// Why it failed, or the reason of an UPSIZE.
 	Reason string
 }
 
@@ -60,6 +60,12 @@ func cmdErr(format string, a ...any) error { return &CommandError{fmt.Sprintf(fo
 
 // Limits are the caps from the config.
 type Limits struct{ MaxTrips, MaxDiscoveryLoops int }
+
+// smallNext overrides next for a small job: no test planning, QA or
+// validation after the rebase.
+var smallNext = map[job.Stage]job.Stage{
+	job.StageRebase: job.StageHumanReview,
+}
 
 // next maps a stage whose done always leads to the same next stage.
 var next = map[job.Stage]job.Stage{
@@ -119,12 +125,25 @@ func route(j *job.Job, o Outcome, lim Limits) error {
 	}
 	switch o.Stage {
 	case job.StagePreflight:
-		if j.Deliverable == job.DeliverReport {
+		switch {
+		case j.Deliverable == job.DeliverReport:
 			goTo(j, job.StageReport)
-		} else {
+		case j.Small():
+			goTo(j, job.StageBuild)
+			newTrip(j, j.Cycle, 1)
+		default:
 			goTo(j, job.StageTechDiscovery)
 		}
 		return nil
+	case job.StageBuild:
+		if o.Verdict == upsizeVerdict {
+			if j.Small() {
+				upsize(j)
+			} else {
+				unexpected(j, o)
+			}
+			return nil
+		}
 	case job.StageDesign:
 		if o.HumanQuestions {
 			j.QuestionsFile = o.QuestionsFile
@@ -149,6 +168,9 @@ func route(j *job.Job, o Outcome, lim Limits) error {
 	if !ok {
 		return fmt.Errorf("no outcome expected in %s", o.Stage)
 	}
+	if s, small := smallNext[o.Stage]; small && j.Small() {
+		to = s
+	}
 	goTo(j, to)
 	return nil
 }
@@ -158,7 +180,8 @@ func discoveryReview(j *job.Job, o Outcome, lim Limits) {
 	switch o.Verdict {
 	case "PASS":
 		goTo(j, job.StagePlanning)
-		newTrip(j, j.Cycle, 1)
+		// Trip is 0 here unless an upsized small job already built in this cycle.
+		newTrip(j, j.Cycle, j.Trip+1)
 	case "REWORK":
 		to := o.ReworkStep
 		if to == "" {
@@ -175,16 +198,27 @@ func discoveryReview(j *job.Job, o Outcome, lim Limits) {
 
 func buildJudge(j *job.Job, o Outcome, lim Limits) {
 	recordVerdict(j, func(t *job.TripRecord) { t.BuildJudge = o.Verdict })
+	// A small job has no validation: it goes straight to the rebase.
+	afterBuild := job.StageTestPlanning
+	if j.Small() {
+		afterBuild = job.StageRebase
+	}
 	switch o.Verdict {
 	case "APPROVE":
-		goTo(j, job.StageTestPlanning)
+		goTo(j, afterBuild)
 	case "CHANGES":
-		nextTrip(j, o, lim)
+		nextTrip(j, o, lim, tripStart(*j))
 	case "ESCALATE":
 		// Validate first: the human reviews once, when everything is in.
-		goTo(j, job.StageTestPlanning)
+		goTo(j, afterBuild)
 		judgeFiles(j, o)
 		j.HeldEscalation = true
+	case upsizeVerdict:
+		if !j.Small() {
+			unexpected(j, o)
+			return
+		}
+		upsize(j)
 	default:
 		unexpected(j, o)
 	}
@@ -196,7 +230,7 @@ func validationJudge(j *job.Job, o Outcome, lim Limits) {
 	case "PASS":
 		goTo(j, job.StageHumanReview)
 	case "FAIL":
-		nextTrip(j, o, lim)
+		nextTrip(j, o, lim, job.StagePlanning)
 	case "ENV":
 		// One ENV retry per trip: wait for QA again and re-run validation, then pause.
 		if j.EnvRetries < 1 {
@@ -232,20 +266,41 @@ func discoveryLoop(j *job.Job, to job.Stage, lim Limits) {
 	goTo(j, to)
 }
 
-// nextTrip: CHANGES or FAIL go back to planning for another trip, unless the
-// trip cap is reached.
-func nextTrip(j *job.Job, o Outcome, lim Limits) {
+// upsizeVerdict is a small job's builder or build judge saying it needs the
+// large workflow.
+const upsizeVerdict = "UPSIZE"
+
+// upsize moves a small job to the large workflow at tech-discovery, in the
+// same cycle and trip, on the same branch.
+func upsize(j *job.Job) {
+	j.Size = job.SizeLarge
+	j.HeldEscalation = false
+	goTo(j, job.StageTechDiscovery)
+}
+
+// tripStart is the stage a new trip of j starts at: build for a small job,
+// which never plans; planning otherwise.
+func tripStart(j job.Job) job.Stage {
+	if j.Small() {
+		return job.StageBuild
+	}
+	return job.StagePlanning
+}
+
+// nextTrip: CHANGES or FAIL go back to stage to for another trip, unless the
+// trip cap is reached; the cap resumes there too.
+func nextTrip(j *job.Job, o Outcome, lim Limits, to job.Stage) {
 	if o.ReasonFile != "" {
 		j.ReasonFile = o.ReasonFile
 	}
 	limit := lim.MaxTrips + j.ExtraTrips
 	if j.Trip >= limit {
-		needsHuman(j, job.WaitFailure, job.StagePlanning)
+		needsHuman(j, job.WaitFailure, to)
 		j.CapHit = job.CapTrips
 		j.Reason = fmt.Sprintf("trip cap (%d) reached", limit)
 		return
 	}
-	goTo(j, job.StagePlanning)
+	goTo(j, to)
 	j.HeldEscalation = false
 	newTrip(j, j.Cycle, j.Trip+1)
 }
@@ -305,6 +360,9 @@ func command(j *job.Job, c Command) error {
 		case j.Deliverable == job.DeliverReport:
 			goTo(j, job.StageReport)
 			j.Trip = 0
+		case j.Small():
+			goTo(j, job.StageBuild)
+			newTrip(j, cycle, 1)
 		case j.Planned:
 			goTo(j, job.StagePlanning)
 			newTrip(j, cycle, 1)
@@ -330,7 +388,7 @@ func command(j *job.Job, c Command) error {
 			goTo(j, job.StageQAWait)
 			j.EnvRetries = 0
 		case capHit == job.CapTrips:
-			goTo(j, job.StagePlanning)
+			goTo(j, tripStart(*j))
 			j.ExtraTrips++
 			newTrip(j, j.Cycle, j.Trip+1)
 		case resume == "":

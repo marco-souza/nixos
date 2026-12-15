@@ -941,3 +941,69 @@ func TestSubagent(t *testing.T) {
 	contains(t, "tech discovery", string(doc), "Answer to: Where is the router?")
 	contains(t, "activity", strings.Join(w.activity(), "\n"), "spawn "+child+" (claude)")
 }
+
+// ran are the roles whose agents ran, from the run folder's task files.
+func (w *world) ran() []string {
+	w.t.Helper()
+	files, err := filepath.Glob(filepath.Join(w.paths.RunDir, "*.task.md"))
+	must(w.t, err)
+	var roles []string
+	for _, f := range files {
+		role := regexp.MustCompile(`-\d+\.task\.md$`).ReplaceAllString(filepath.Base(f), "")
+		if !slices.Contains(roles, role) {
+			roles = append(roles, role)
+		}
+	}
+	slices.Sort(roles)
+	return roles
+}
+
+func TestSmallJobToPR(t *testing.T) {
+	w := setup(t, nil, options{new: app.NewOptions{Size: job.SizeSmall}})
+	contains(t, "grill task", w.task("requirements-1"), "\nSize: small (set by the human)\n")
+	j := w.load()
+	eq(t, "size", j.Size, job.SizeSmall)
+	eq(t, "stage after the grill", j.Stage, job.StageBuild)
+
+	eq(t, "run", w.run(), driver.Waiting)
+	j = w.load()
+	stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+	eq(t, "pr", j.PR, pr)
+	eq(t, "trip", j.Trip, 1)
+	eq(t, "build judge", j.Trips[0].BuildJudge, "APPROVE")
+	eqSlice(t, "agents", w.ran(), []string{"build-judge", "builder-general", "requirements", "reviewer-code"})
+	contains(t, "builder task", w.task("builder-general-1"),
+		"Assignment: Small job: build the requirements as one task, T1. Plan it yourself; there is no spec.")
+	contains(t, "branch log", w.origin("log", "--format=%s", j.Branch), fmt.Sprintf("feat: t1 for %s (cycle 1 trip 1)", w.id))
+	var stages []string
+	for _, l := range w.activity() {
+		if m := regexp.MustCompile(`^\S+ (\S+ → \S+)`).FindStringSubmatch(l); m != nil {
+			stages = append(stages, m[1])
+		}
+	}
+	eqSlice(t, "stages", stages, []string{
+		"requirements → preflight", "preflight → build", "build → review", "review → build-judge",
+		"build-judge → rebase", "rebase → human-review",
+	})
+
+	w.approve()
+	eq(t, "run", w.run(), driver.Done)
+	eq(t, "stage", w.load().Stage, job.StageDone)
+}
+
+func TestSmallUpsize(t *testing.T) {
+	w := setup(t, testkit.Scenario{"builder-general": {"UPSIZE"}}, options{new: app.NewOptions{Size: job.SizeSmall}})
+	eq(t, "run", w.run(), driver.Waiting)
+	j := w.load()
+	stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+	eq(t, "size", j.Size, job.SizeLarge)
+	eq(t, "cycle", j.Cycle, 1)
+	act := strings.Join(w.activity(), "\n")
+	contains(t, "activity", act, "build → tech-discovery (UPSIZE)")
+	contains(t, "activity", act, "upsize: The change needs a design: it touches every service.")
+	for _, role := range []string{"tech-discoverer", "designer", "planner", "test-planner", "validator-e2e"} {
+		if !slices.Contains(w.ran(), role) {
+			t.Errorf("%s never ran after the upsize: %v", role, w.ran())
+		}
+	}
+}

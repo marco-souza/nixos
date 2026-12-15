@@ -620,3 +620,126 @@ func TestRouteClearsResumeWith(t *testing.T) {
 		})
 	}
 }
+
+func small(j *job.Job) { j.Size = job.SizeSmall }
+
+// smallTrip is a small job in trip 1: it never plans.
+func smallTrip(mods ...mod) job.Job {
+	return mkJob(append([]mod{small, func(j *job.Job) { j.Trip, j.Trips = 1, []job.TripRecord{rec(1, 1)} }}, mods...)...)
+}
+
+func TestRouteSmall(t *testing.T) {
+	changes := done(job.StageBuildJudge, verdict("CHANGES"), reasonFile("/judge.md"))
+	upsize := func(st job.Stage) Outcome {
+		return done(st, verdict("UPSIZE"), reasonFile("/why.md"), func(o *Outcome) { o.Reason = "needs a design" })
+	}
+	atCap := func(j *job.Job) { j.Trip, j.Trips = 3, []job.TripRecord{rec(1, 1), rec(1, 2), rec(1, 3)} }
+	cases := []struct {
+		name  string
+		in    job.Job
+		o     Outcome
+		want  map[string]any
+		trips []job.TripRecord
+	}{
+		{
+			"preflight → build, trip 1", mkJob(small, in(job.StagePreflight)), done(job.StagePreflight),
+			map[string]any{"stage": "build", "cycle": 1, "trip": 1, "size": "small", "planned": false},
+			[]job.TripRecord{rec(1, 1)},
+		},
+		{
+			"a small report job still goes to report", mkJob(small, in(job.StagePreflight), func(j *job.Job) { j.Deliverable = job.DeliverReport }), done(job.StagePreflight),
+			map[string]any{"stage": "report", "trip": 0},
+			nil,
+		},
+		{
+			"build → review", smallTrip(in(job.StageBuild)), done(job.StageBuild),
+			map[string]any{"stage": "review"},
+			[]job.TripRecord{rec(1, 1)},
+		},
+		{
+			"review → build-judge", smallTrip(in(job.StageReview)), done(job.StageReview),
+			map[string]any{"stage": "build-judge"},
+			[]job.TripRecord{rec(1, 1)},
+		},
+		{
+			"APPROVE → rebase", smallTrip(in(job.StageBuildJudge)), done(job.StageBuildJudge, verdict("APPROVE")),
+			map[string]any{"stage": "rebase", "trip": 1},
+			[]job.TripRecord{withJudge(rec(1, 1), "APPROVE", "")},
+		},
+		{
+			"CHANGES → build, the next trip", smallTrip(in(job.StageBuildJudge)), changes,
+			map[string]any{"stage": "build", "trip": 2, "reasonFile": "/judge.md", "waitingFor": nada},
+			[]job.TripRecord{withJudge(rec(1, 1), "CHANGES", ""), rec(1, 2)},
+		},
+		{
+			"CHANGES at the cap → needs-human, resuming in build", smallTrip(in(job.StageBuildJudge), atCap), changes,
+			map[string]any{"stage": "needs-human", "waitingFor": "failure", "capHit": "trips", "resumeStage": "build", "reason": "trip cap (3) reached"},
+			[]job.TripRecord{rec(1, 1), rec(1, 2), withJudge(rec(1, 3), "CHANGES", "")},
+		},
+		{
+			"ESCALATE → rebase, held", smallTrip(in(job.StageBuildJudge)), done(job.StageBuildJudge, verdict("ESCALATE"), reasonFile("/judge.md"), questions("/judge.md")),
+			map[string]any{"stage": "rebase", "heldEscalation": true, "reasonFile": "/judge.md", "questionsFile": "/judge.md", "waitingFor": nada},
+			[]job.TripRecord{withJudge(rec(1, 1), "ESCALATE", "")},
+		},
+		{
+			"judge UPSIZE → tech-discovery, large, same cycle and trip", smallTrip(in(job.StageBuildJudge), func(j *job.Job) { j.Branch = "fea/x" }), upsize(job.StageBuildJudge),
+			map[string]any{"stage": "tech-discovery", "size": "large", "cycle": 1, "trip": 1, "branch": "fea/x", "waitingFor": nada, "reason": nada},
+			[]job.TripRecord{withJudge(rec(1, 1), "UPSIZE", "")},
+		},
+		{
+			"build UPSIZE → tech-discovery, large", smallTrip(in(job.StageBuild)), upsize(job.StageBuild),
+			map[string]any{"stage": "tech-discovery", "size": "large", "cycle": 1, "trip": 1, "reason": nada},
+			[]job.TripRecord{rec(1, 1)},
+		},
+		{
+			"rebase → human-review", smallTrip(in(job.StageRebase)), done(job.StageRebase),
+			map[string]any{"stage": "human-review", "waitingFor": "human-review", "waitingSince": ts(now)},
+			[]job.TripRecord{rec(1, 1)},
+		},
+		{
+			"a large job's UPSIZE is unexpected", inTrip(in(job.StageBuildJudge)), upsize(job.StageBuildJudge),
+			map[string]any{"stage": "needs-human", "reason": "build-judge: unexpected verdict UPSIZE", "size": nada},
+			nil,
+		},
+		{
+			"a large build's UPSIZE is unexpected", inTrip(in(job.StageBuild)), upsize(job.StageBuild),
+			map[string]any{"stage": "needs-human", "reason": "build: unexpected verdict UPSIZE"},
+			nil,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			j := routeOK(t, c.in, c.o)
+			match(t, j, c.want)
+			if c.trips != nil {
+				trips(t, j, c.trips...)
+			}
+		})
+	}
+
+	t.Run("after an upsize, discovery review PASS starts the next trip", func(t *testing.T) {
+		up := routeOK(t, smallTrip(in(job.StageBuild)), upsize(job.StageBuild))
+		up.Stage = job.StageDiscoveryReview
+		j := routeOK(t, up, done(job.StageDiscoveryReview, verdict("PASS")))
+		match(t, j, map[string]any{"stage": "planning", "trip": 2})
+		trips(t, j, rec(1, 1), rec(1, 2))
+	})
+}
+
+func TestApplySmall(t *testing.T) {
+	t.Run("feedback → build, a new cycle at trip 1", func(t *testing.T) {
+		j := applyOK(t, smallTrip(in(job.StageHumanReview), waits(job.WaitHumanReview, earlier), func(j *job.Job) { j.Trip, j.Trips = 2, []job.TripRecord{rec(1, 1), rec(1, 2)} }),
+			Command{Kind: CmdFeedback, File: "/feedback-1.md"})
+		match(t, j, map[string]any{"stage": "build", "cycle": 2, "trip": 1, "reasonFile": "/feedback-1.md", "waitingFor": nada, "size": "small"})
+		trips(t, j, rec(1, 1), rec(1, 2), rec(2, 1))
+	})
+
+	t.Run("retry of a trip cap → build, one more trip", func(t *testing.T) {
+		j := applyOK(t, smallTrip(in(job.StageNeedsHuman), func(j *job.Job) {
+			j.WaitingFor, j.CapHit, j.ResumeStage, j.Reason = job.WaitFailure, job.CapTrips, job.StageBuild, "trip cap (3) reached"
+			j.Trip, j.Trips = 3, []job.TripRecord{rec(1, 1), rec(1, 2), rec(1, 3)}
+		}), Command{Kind: CmdRetry})
+		match(t, j, map[string]any{"stage": "build", "trip": 4, "extraTrips": 1, "capHit": nada, "resumeStage": nada})
+		trips(t, j, rec(1, 1), rec(1, 2), rec(1, 3), rec(1, 4))
+	})
+}

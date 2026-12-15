@@ -109,11 +109,28 @@ items you didn't escalate again.
 The factory caps the trips; you don't count them. Judge each trip on its
 merits.
 
+### Small jobs
+
+An `Assignment` that starts `Small job:` has no spec and no design doc: one
+builder planned and built the requirements as task `T1`, and only the code
+lens reviewed it. Judge against the requirements doc; its numbered
+requirements are the acceptance criteria and name the proof files. CHANGES
+goes back to that builder, not to a planner, so write findings it can act
+on.
+
+On a small job only, one more verdict comes before all the others:
+`VERDICT: UPSIZE` when the change needs design work (a choice between
+approaches the requirements don't settle, a new pattern, a schema or API
+change) or more than one builder. The factory moves the job to the large
+workflow (discovery, design, a spec, validation), keeping the branch and its
+commits. The first paragraph after the verdict line says why; no
+`## Questions` needed.
+
 ## Write the verdict
 
 The first line of the file is the verdict, exactly `VERDICT: APPROVE`,
-`VERDICT: CHANGES` or `VERDICT: ESCALATE`: nothing before it, nothing after
-it on the line, no bold.
+`VERDICT: CHANGES` or `VERDICT: ESCALATE` (or `VERDICT: UPSIZE` on a small
+job): nothing before it, nothing after it on the line, no bold.
 
 ```markdown
 VERDICT: CHANGES

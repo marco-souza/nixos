@@ -250,13 +250,26 @@ func (a *agent) spec() (string, error) {
 
 var taskID = regexp.MustCompile(`^Task (T\d+)$`)
 
+// smallTask is a small job's one task.
+const smallTask = "Small job: build the requirements as one task, T1."
+
 func (a *agent) build(output string) (string, error) {
 	assignment, _ := a.field("Assignment")
 	m := taskID.FindStringSubmatch(assignment)
+	if m == nil && strings.HasPrefix(assignment, smallTask) {
+		m = []string{assignment, "T1"}
+	}
 	if m == nil {
 		return "", fmt.Errorf("builder: unexpected assignment %q", assignment)
 	}
 	id := m[1]
+	word, err := a.verdict("READY")
+	if err != nil {
+		return "", err
+	}
+	if word == "UPSIZE" {
+		return "STATUS: UPSIZE\n\nThe change needs a design: it touches every service.\n", nil
+	}
 	file := filepath.Join("src", strings.ToLower(id)+".txt")
 	if a.sc.Setting("noCommit") == "" {
 		if err := a.commit(id, file); err != nil {

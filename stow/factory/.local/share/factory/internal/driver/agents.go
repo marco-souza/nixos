@@ -128,12 +128,17 @@ func (r *run) inspect(s agentSpec) agentResult {
 	if s.Check != nil {
 		c = s.Check(text)
 	} else {
-		c = handoff.CheckOutput(s.Kind, text, r.cfg)
+		c = handoff.CheckOutputWith(s.Kind, text, r.cfg, r.checkOptions())
 	}
 	if !c.OK {
 		return agentResult{Problem: r.show(s.Output) + ": " + c.Problem}
 	}
 	return agentResult{OK: true, Verdict: c.Verdict, Text: text}
+}
+
+// checkOptions are what about the job changes its outputs' checks.
+func (r *run) checkOptions() handoff.CheckOptions {
+	return handoff.CheckOptions{Small: r.snapshot().Small()}
 }
 
 // reusable is the result of an output already there. It counts as done when

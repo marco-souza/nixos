@@ -787,3 +787,43 @@ func TestControlIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestNewJobSize(t *testing.T) {
+	f := newFixture(t)
+	var detached [][]string
+	ex := okRunner{}
+	d := deps.Deps{
+		Exec: ex, Spawner: spySpawner{detached: &detached}, Now: f.clock.Now, Log: func(string) {}, Self: "/bin/factory",
+		Git: &git.Git{Exec: ex, Repo: f.repo}, GH: &git.GitHub{Exec: ex, Repo: f.repo},
+	}
+	f.handler = New(f.repo, port, d).Handler()
+	page := f.do(t, http.MethodGet, "/", nil).Body.String()
+	for _, want := range []string{`name="size"`, `<option value="">`, `<option value="small">`, `<option value="large">`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("new-job dialog lacks %s", want)
+		}
+	}
+	start := func(size string) *httptest.ResponseRecorder {
+		return f.do(t, http.MethodPost, "/jobs", func(r *http.Request) {
+			r.Body = io.NopCloser(strings.NewReader(url.Values{"feature": {"Fix a typo"}, "size": {size}}.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		})
+	}
+	for _, c := range []struct {
+		size string
+		flag []string
+	}{{"", nil}, {"small", []string{"--small"}}, {"large", []string{"--large"}}} {
+		detached = nil
+		if rec := start(c.size); rec.Code != 200 {
+			t.Fatalf("size %q: got %d %s", c.size, rec.Code, rec.Body.String())
+		}
+		want := append(append([]string{"/bin/factory", "new", "--repo", f.repo}, c.flag...), "--", "Fix a typo")
+		if got := detached[0][:len(detached[0])-1]; !slices.Equal(got, want) {
+			t.Errorf("size %q: argv %q, want %q", c.size, got, want)
+		}
+	}
+	detached = nil
+	if rec := start("huge"); rec.Code != http.StatusBadRequest || len(detached) != 0 {
+		t.Errorf("unknown size: got %d, detached %v", rec.Code, detached)
+	}
+}

@@ -168,11 +168,11 @@ func TestParseRequirements(t *testing.T) {
 	}{
 		{
 			"report with access", "# Add a thing\n\nDeliverable: report\n\n## Access\n\n- Jira PROJ-1\n- `Slack`\n\n## Next\n",
-			RequirementsDoc{"Add a thing", job.DeliverReport, []string{"Jira PROJ-1", "Slack"}},
+			RequirementsDoc{Title: "Add a thing", Deliverable: job.DeliverReport, Size: job.SizeLarge, Access: []string{"Jira PROJ-1", "Slack"}},
 		},
-		{"none", "# T\n\n## Access\n\nNone.\n", RequirementsDoc{"T", job.DeliverPR, nil}},
-		{"bulleted none", "# T\nDeliverable: pr\n## Access\n- **None**\n", RequirementsDoc{"T", job.DeliverPR, nil}},
-		{"nothing listed", "# T\n## Access\n", RequirementsDoc{"T", job.DeliverPR, nil}},
+		{"none", "# T\n\n## Access\n\nNone.\n", RequirementsDoc{Title: "T", Deliverable: job.DeliverPR, Size: job.SizeLarge}},
+		{"bulleted none", "# T\nDeliverable: pr\n## Access\n- **None**\n", RequirementsDoc{Title: "T", Deliverable: job.DeliverPR, Size: job.SizeLarge}},
+		{"nothing listed", "# T\n## Access\n", RequirementsDoc{Title: "T", Deliverable: job.DeliverPR, Size: job.SizeLarge}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -180,6 +180,61 @@ func TestParseRequirements(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, c.want)
 			}
 		})
+	}
+}
+
+func TestParseRequirementsSize(t *testing.T) {
+	cases := map[string]job.Size{
+		"Size: small\n":       job.SizeSmall,
+		"- **Size:** Small\n": job.SizeSmall,
+		"Size: large\n":       job.SizeLarge,
+		"":                    job.SizeLarge,
+		"Size: huge\n":        job.SizeLarge,
+	}
+	for line, want := range cases {
+		doc := "# T\n\nDeliverable: pr\n" + line + "\n## Access\nNone.\n"
+		if got := ParseRequirements(doc).Size; got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+	}
+	// An old doc without a Size line still checks.
+	req := "# Title\n\nDeliverable: pr\n\n## Intent\n## Requirements\n## Decisions\n## Access\nNone.\n"
+	if c := CheckOutput(Requirements, req, config.Defaults()); !c.OK {
+		t.Errorf("a doc without size: %+v", c)
+	}
+}
+
+func TestUpsizeOnlyWhenSmall(t *testing.T) {
+	cfg := config.Defaults()
+	small := CheckOptions{Small: true}
+	const reason = "It needs a design: three packages change.\nMore detail.\n\nLater text.\n"
+	cases := []struct {
+		name string
+		kind Kind
+		text string
+		opts CheckOptions
+		want Check
+	}{
+		{"build upsize on small", Build, "STATUS: UPSIZE\n\n" + reason, small, Check{OK: true, Verdict: "UPSIZE"}},
+		{"judge upsize on small", BuildJudge, "VERDICT: UPSIZE\n" + reason, small, Check{OK: true, Verdict: "UPSIZE"}},
+		{"build upsize on large", Build, "STATUS: UPSIZE\n\n" + reason, CheckOptions{}, Check{Problem: `first line must be "STATUS: READY" or "STATUS: BLOCKED"`}},
+		{"judge upsize on large", BuildJudge, "VERDICT: UPSIZE\n\n" + reason, CheckOptions{}, Check{Problem: `first line must be "VERDICT: APPROVE", "VERDICT: CHANGES" or "VERDICT: ESCALATE"`}},
+		{"upsize needs a reason", Build, "STATUS: UPSIZE\n\n  \n", small, Check{Problem: "UPSIZE needs a reason after the first line"}},
+		{"a heading is no reason", BuildJudge, "VERDICT: UPSIZE\n\n# Build judge\n", small, Check{Problem: "UPSIZE needs a reason after the first line"}},
+		{"small lists upsize", Build, "STATUS: DONE\n", small, Check{Problem: `first line must be "STATUS: READY", "STATUS: BLOCKED" or "STATUS: UPSIZE"`}},
+		{"small judge escalate still needs questions", BuildJudge, "VERDICT: ESCALATE\n", small, Check{Problem: `missing "## Questions"`}},
+		{"small ready", Build, "STATUS: READY\n", small, Check{OK: true, Verdict: "READY"}},
+		{"other kinds ignore small", Rebase, "STATUS: UPSIZE\n\n" + reason, small, Check{Problem: `first line must be "STATUS: READY" or "STATUS: BLOCKED"`}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := CheckOutputWith(c.kind, c.text, cfg, c.opts); got != c.want {
+				t.Errorf("got %+v, want %+v", got, c.want)
+			}
+		})
+	}
+	if got, want := UpsizeReason("VERDICT: UPSIZE\n\n# Judge\n\n"+reason), "It needs a design: three packages change.\nMore detail."; got != want {
+		t.Errorf("reason = %q, want %q", got, want)
 	}
 }
 

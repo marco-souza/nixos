@@ -111,7 +111,8 @@ func Run(ctx context.Context, repo, id string, d deps.Deps) (Result, error) {
 // step runs the current stage, routes its outcome, saves, logs and updates
 // the PR. A cancelled ctx aborts the step without routing or saving.
 func (r *run) step(ctx context.Context) error {
-	from := r.snapshot().Stage
+	before := r.snapshot()
+	from := before.Stage
 	if err := r.enterVisit(); err != nil {
 		return err
 	}
@@ -135,6 +136,9 @@ func (r *run) step(ctx context.Context) error {
 		return err
 	}
 	r.note(string(from) + " → " + string(next.Stage) + detail(o, next))
+	if before.Small() && !next.Small() {
+		r.note("upsize: " + ui.Headline(o.Reason))
+	}
 	r.updatePR(ctx)
 	return nil
 }

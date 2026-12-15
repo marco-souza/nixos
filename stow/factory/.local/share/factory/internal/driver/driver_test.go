@@ -685,3 +685,179 @@ func TestAttachedAgentNotGone(t *testing.T) {
 		t.Errorf("the attached agent was retried: %v", err)
 	}
 }
+
+// smallRun is a small job in trip 1 of the build stage, with its PR open.
+func smallRun(t *testing.T, act func(req proc.SpawnRequest, task string) int) *run {
+	t.Helper()
+	r := newAgentRun(t, act)
+	r.job.Size, r.job.Trip = job.SizeSmall, 1
+	r.job.Trips = []job.TripRecord{{Cycle: 1, Trip: 1, Reviews: map[string]string{}, Validations: map[string]string{}}}
+	r.job.PR = "https://github.com/o/r/pull/1"
+	return r
+}
+
+func writeFile(t *testing.T, file, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil { //nolint:gosec // a test's temp folder
+		t.Error(err)
+	}
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil { //nolint:gosec // a test's temp folder
+		t.Error(err)
+	}
+}
+
+var outputLine = regexp.MustCompile(`(?m)^Output: (.+)$`)
+
+func TestSmallBuildSingleBuilder(t *testing.T) {
+	const upsize = "STATUS: UPSIZE\n\nThe change needs a design.\nThree packages move.\n"
+	cases := []struct {
+		name, output string
+		want         machine.Outcome
+		// problem is in the failure reason.
+		problem string
+		built   []string
+	}{
+		{
+			"READY pushes", "STATUS: READY\n\n# Build\n\n## T1: the change (general)\nBuilt.\n",
+			machine.Outcome{Kind: machine.OutcomeDone, Stage: job.StageBuild},
+			"",
+			[]string{"T1"},
+		},
+		{
+			"UPSIZE is done with its verdict and reason", upsize,
+			machine.Outcome{Kind: machine.OutcomeDone, Stage: job.StageBuild, Verdict: "UPSIZE", Reason: "The change needs a design.\nThree packages move."},
+			"", nil,
+		},
+		{
+			"BLOCKED fails", "STATUS: BLOCKED\n\n## T1: x (general)\n\n### Blocked\nNo access to the API.\n",
+			machine.Outcome{Kind: machine.OutcomeFailed, Stage: job.StageBuild},
+			"builder-general: T1 blocked: No access to the API.", nil,
+		},
+		{
+			"no T1 section fails", "STATUS: READY\n\n# Build\n",
+			machine.Outcome{Kind: machine.OutcomeFailed, Stage: job.StageBuild},
+			`no "## T1" section`, nil,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var tasks []string
+			r := smallRun(t, func(_ proc.SpawnRequest, task string) int {
+				tasks = append(tasks, task)
+				writeFile(t, outputLine.FindStringSubmatch(task)[1], c.output)
+				return 0
+			})
+			feedback := filepath.Join(r.paths.JobDir, "feedback-1.md")
+			r.job.ReasonFile = feedback
+			enterVisit(t, r)
+			o, err := build(t.Context(), r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.problem != "" {
+				if !strings.Contains(o.Reason, c.problem) {
+					t.Errorf("reason = %q, want it to contain %q", o.Reason, c.problem)
+				}
+				o.Reason = ""
+			}
+			if !reflect.DeepEqual(o, c.want) {
+				t.Errorf("outcome = %+v, want %+v", o, c.want)
+			}
+			if len(tasks) == 0 {
+				t.Fatal("no builder ran")
+			}
+			rec := loadRecord(t, r, "builder-general-1")
+			if rec.Assignment != "Small job: build the requirements as one task, T1. Plan it yourself; there is no spec." {
+				t.Errorf("assignment = %q", rec.Assignment)
+			}
+			if want := "Inputs: " + r.paths.Doc("requirements") + ", " + feedback + "\n"; !strings.Contains(tasks[0], want) {
+				t.Errorf("task lacks %q:\n%s", want, tasks[0])
+			}
+			if got := r.snapshot().Trips[0].Built; !slices.Equal(got, c.built) {
+				t.Errorf("built = %v, want %v", got, c.built)
+			}
+		})
+	}
+}
+
+func TestSmallReviewCodeOnly(t *testing.T) {
+	var roles []string
+	var mu sync.Mutex
+	r := smallRun(t, func(req proc.SpawnRequest, task string) int {
+		mu.Lock()
+		roles = append(roles, req.Window)
+		mu.Unlock()
+		writeFile(t, outputLine.FindStringSubmatch(task)[1], "VERDICT: PASS\n\nFine.\n")
+		return 0
+	})
+	r.job.Stage = job.StageReview
+	enterVisit(t, r)
+	// There is no spec: a small job never plans.
+	o, err := review(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Kind != machine.OutcomeDone {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if !slices.Equal(roles, []string{"reviewer-code"}) {
+		t.Errorf("reviewers = %v, want only reviewer-code", roles)
+	}
+	if got := r.snapshot().Trips[0].Reviews; !reflect.DeepEqual(got, map[string]string{"code": "PASS"}) {
+		t.Errorf("reviews = %v", got)
+	}
+}
+
+func TestSmallJudgeMayUpsize(t *testing.T) {
+	r := smallRun(t, func(_ proc.SpawnRequest, task string) int {
+		writeFile(t, outputLine.FindStringSubmatch(task)[1], "VERDICT: UPSIZE\n\nIt needs several builders.\n")
+		return 0
+	})
+	r.job.Stage = job.StageBuildJudge
+	enterVisit(t, r)
+	o, err := buildJudge(t.Context(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.Kind != machine.OutcomeDone || o.Verdict != "UPSIZE" || o.Reason != "It needs several builders." {
+		t.Errorf("outcome = %+v", o)
+	}
+	want := "Small job: judge trip 1: weigh the review against the requirements; there is no spec."
+	if got := loadRecord(t, r, "build-judge-1").Assignment; got != want {
+		t.Errorf("assignment = %q, want %q", got, want)
+	}
+}
+
+func TestUpsizeNotesTheReason(t *testing.T) {
+	r := smallRun(t, func(_ proc.SpawnRequest, task string) int {
+		writeFile(t, outputLine.FindStringSubmatch(task)[1], "STATUS: UPSIZE\n\nThe change needs a design.\nMore.\n")
+		return 0
+	})
+	if err := r.step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if j := r.snapshot(); j.Stage != job.StageTechDiscovery || j.Size != job.SizeLarge {
+		t.Errorf("stage %s size %q, want tech-discovery large", j.Stage, j.Size)
+	}
+	log := activity(t, r)
+	for _, line := range []string{"build → tech-discovery (UPSIZE)\n", "upsize: The change needs a design.\n"} {
+		if !strings.Contains(log, line) {
+			t.Errorf("activity lacks %q:\n%s", line, log)
+		}
+	}
+}
+
+func TestRequirementsSizeUnlessFlagged(t *testing.T) {
+	doc := "# T\n\nDeliverable: pr\nSize: small\n\n## Intent\n## Requirements\n## Decisions\n## Access\nNone.\n"
+	for _, c := range []struct{ flag, want job.Size }{{"", job.SizeSmall}, {job.SizeLarge, job.SizeLarge}} {
+		r := newTestRun(t, &fakeRunner{})
+		r.job.Size = c.flag
+		writeFile(t, r.paths.Doc("requirements"), doc)
+		if _, err := requirements(t.Context(), r); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.snapshot().Size; got != c.want {
+			t.Errorf("flag %q: size = %q, want %q", c.flag, got, c.want)
+		}
+	}
+}

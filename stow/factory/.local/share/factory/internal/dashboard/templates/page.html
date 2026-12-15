@@ -43,6 +43,13 @@
     <h2 id="new-h" class="mb-3 text-lg font-bold">New job</h2>
     <label class="sr-only" for="new-feature">What should the factory build?</label>
     <textarea id="new-feature" name="feature" rows="4" class="textarea w-full" placeholder="What should the factory build? A ticket link works too." autofocus></textarea>
+    <label class="mt-2 flex items-center gap-2 text-sm" for="new-size">Size
+      <select id="new-size" name="size" class="select select-sm">
+        <option value="">auto: the grill decides</option>
+        <option value="small">small: one builder, no design</option>
+        <option value="large">large: design, plan, validate</option>
+      </select>
+    </label>
     <p class="mt-2 text-xs opacity-60">Runs <code>factory new</code>; the job's first question shows in Needs you.</p>
     <div class="modal-action items-center">
       <span class="mr-auto text-xs opacity-60"><span class="mod">⌘</span>↵ starts · Esc cancels</span>

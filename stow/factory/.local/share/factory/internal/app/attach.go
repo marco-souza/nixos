@@ -105,7 +105,7 @@ func Attach(ctx context.Context, repo, id, window string, d deps.Deps, tty bool)
 	if cur, err = findJob(repo, id); err != nil || cur.Stage != job.StageNeedsHuman || cur.WaitingFor != job.WaitFailure {
 		return res, err
 	}
-	if res.Problem = outputProblem(rec, cfg, paths); res.Problem != "" {
+	if res.Problem = outputProblem(rec, cfg, handoff.CheckOptions{Small: cur.Small()}, paths); res.Problem != "" {
 		return res, nil
 	}
 	file := paths.Decision(len(cur.Decisions) + 1)
@@ -223,7 +223,7 @@ func releaseMarker(marker, token string) error {
 }
 
 // outputProblem is why rec's output doesn't settle its step, or "".
-func outputProblem(rec job.AgentRecord, cfg config.Config, paths job.Paths) string {
+func outputProblem(rec job.AgentRecord, cfg config.Config, opts handoff.CheckOptions, paths job.Paths) string {
 	name := rec.Output
 	if rel, err := filepath.Rel(paths.JobDir, rec.Output); err == nil && !strings.HasPrefix(rel, "..") {
 		name = rel
@@ -235,7 +235,7 @@ func outputProblem(rec job.AgentRecord, cfg config.Config, paths job.Paths) stri
 	case strings.TrimSpace(string(data)) == "":
 		return name + ": empty"
 	}
-	c := handoff.CheckOutput(handoff.Kind(rec.Kind), string(data), cfg)
+	c := handoff.CheckOutputWith(handoff.Kind(rec.Kind), string(data), cfg, opts)
 	switch {
 	case !c.OK:
 		return name + ": " + c.Problem

@@ -286,16 +286,26 @@ func deliverableOf(text string) job.Deliverable {
 	return ""
 }
 
+func sizeOf(text string) job.Size {
+	if v, _ := listLine(text, "Size"); len(v) > 0 && job.Size(v[0]) == job.SizeSmall {
+		return job.SizeSmall
+	}
+	return job.SizeLarge
+}
+
 // RequirementsDoc is what the factory reads from a checked requirements doc.
 type RequirementsDoc struct {
 	Title       string
 	Deliverable job.Deliverable
+	// Size is the workflow the grill chose; large when the doc has none.
+	Size job.Size
 	// Access is the access list; empty for "None.".
 	Access []string
 }
 
-// ParseRequirements reads the title, deliverable and access list of a
-// requirements doc. A missing deliverable means pr.
+// ParseRequirements reads the title, deliverable, size and access list of a
+// requirements doc. A missing deliverable means pr; a missing or unknown size
+// means large.
 func ParseRequirements(text string) RequirementsDoc {
 	var items []string
 	body, _ := section(text, "## Access")
@@ -314,6 +324,7 @@ func ParseRequirements(text string) RequirementsDoc {
 	return RequirementsDoc{
 		Title:       strings.TrimSpace(strings.TrimPrefix(firstLine(text), "# ")),
 		Deliverable: d,
+		Size:        sizeOf(text),
 		Access:      items,
 	}
 }
@@ -381,10 +392,37 @@ func questionsProblem(text string) string {
 	return ""
 }
 
-func checkLine(kind Kind, text string) Check {
+// upsizable are the kinds that may answer UPSIZE on a small job.
+var upsizable = []Kind{Build, BuildJudge}
+
+// upsize is the verdict word that moves a small job to the large workflow.
+const upsize = "UPSIZE"
+
+// UpsizeReason is the first paragraph after an UPSIZE verdict line, headings
+// skipped, or "".
+func UpsizeReason(text string) string {
+	var para []string
+	for _, l := range lines(text)[1:] {
+		l = strings.TrimSpace(l)
+		switch {
+		case l == "" || strings.HasPrefix(l, "#"):
+			if len(para) > 0 {
+				return strings.Join(para, "\n")
+			}
+		default:
+			para = append(para, l)
+		}
+	}
+	return strings.Join(para, "\n")
+}
+
+func checkLine(kind Kind, text string, opts CheckOptions) Check {
 	spec := lineSpec{}
 	if s, ok := lineSpecs[kind]; ok {
 		spec = s
+	}
+	if opts.Small && slices.Contains(upsizable, kind) {
+		spec.words = append(slices.Clone(spec.words), upsize)
 	}
 	re := regexp.MustCompile("^" + spec.prefix + ": (" + strings.Join(spec.words, "|") + ")$")
 	m := re.FindStringSubmatch(firstLine(text))
@@ -399,6 +437,9 @@ func checkLine(kind Kind, text string) Check {
 		if p := questionsProblem(text); p != "" {
 			return Check{Problem: p}
 		}
+	}
+	if m[1] == upsize && UpsizeReason(text) == "" {
+		return Check{Problem: "UPSIZE needs a reason after the first line"}
 	}
 	return Check{OK: true, Verdict: m[1]}
 }
@@ -458,8 +499,19 @@ func checkSpec(text string) Check {
 
 var firstTitle = regexp.MustCompile(`^# \S`)
 
+// CheckOptions say what about the job changes a check.
+type CheckOptions struct {
+	// Small lets a builder or the build judge answer UPSIZE.
+	Small bool
+}
+
 // CheckOutput checks an agent's output of the given kind.
 func CheckOutput(kind Kind, text string, cfg config.Config) Check {
+	return CheckOutputWith(kind, text, cfg, CheckOptions{})
+}
+
+// CheckOutputWith is CheckOutput for a job opts describe.
+func CheckOutputWith(kind Kind, text string, cfg config.Config, opts CheckOptions) Check {
 	switch kind {
 	case Requirements:
 		if !strings.HasPrefix(firstLine(text), "# ") {
@@ -515,5 +567,5 @@ func CheckOutput(kind Kind, text string, cfg config.Config) Check {
 		}
 		return fail(`first line must be "# <PR title>"`)
 	}
-	return checkLine(kind, text)
+	return checkLine(kind, text, opts)
 }

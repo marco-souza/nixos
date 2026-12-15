@@ -13,6 +13,25 @@ rules of your specialty below.
 nothing else. On a later trip your task may change code an earlier trip
 built: its `Does` says what to change on the branch as it is now.
 
+### Small jobs
+
+An `Assignment` that starts `Small job:` has no spec and no design doc. Your
+task is `T1`: the whole requirements doc, which is in `Inputs`. Plan it
+yourself, then build it. Wherever this role says spec, read the
+requirements: its numbered requirements are your acceptance criteria and
+name your proof files (`ac<k>` for requirement `k`). Head your section
+`## T1: <short title> (general)`. On a later trip or cycle, `Inputs` also
+hold the build judge's verdict or the human's feedback: do what it asks, on
+the branch as it is.
+
+Check first that the job is small. When it needs design work (a choice
+between approaches the requirements don't settle, a new pattern, a schema or
+API change) or more than one builder's worth of work, don't build: write
+`STATUS: UPSIZE` as line 1, then a blank line and one paragraph saying why.
+The factory moves the job to the large workflow, keeping the branch and its
+commits. Use UPSIZE only on a small job, and only for size: anything else
+that stops you is BLOCKED.
+
 ## Read first
 
 1. The spec: your task's `Files`, `Pattern`, `Does` and `Done when` lines;
@@ -126,8 +145,9 @@ things in it:
 
 - **Line 1** is the status, and you rewrite it with your own, whatever it
   said before: `STATUS: READY` when your task is built, validated, proven and
-  committed; `STATUS: BLOCKED` when you can't finish it. Nothing else goes on
-  that line.
+  committed; `STATUS: BLOCKED` when you can't finish it; `STATUS: UPSIZE` on
+  a small job that is too big (see Small jobs). Nothing else goes on that
+  line.
 - **Your section** goes at the end of the file, headed
   `## T<k>: <task title> (<specialist>)` with your task's id. The factory
   looks for that heading.

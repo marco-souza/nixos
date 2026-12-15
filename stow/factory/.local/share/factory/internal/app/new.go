@@ -24,6 +24,8 @@ type NewOptions struct {
 	Stack string
 	// Harness runs every role of the job; "" means the config's default.
 	Harness config.Harness
+	// Size is the workflow; "" lets the grill choose.
+	Size job.Size
 }
 
 const branchPrompt = `Name a git branch for the request below. Use the repo's branch naming convention if its instructions give one. ` +
@@ -96,6 +98,7 @@ func create(ctx context.Context, repo, feature string, o NewOptions, d deps.Deps
 	}
 	j := job.New(job.NewArgs{ID: id, Branch: branch, Base: base, Feature: what, Repo: repo, Harness: h, Slot: job.NextSlot(repo), Now: d.Now()})
 	j.Spawner = kind
+	j.Size = o.Size
 	if err := job.Save(paths.JobFile, &j, d.Now()); err != nil {
 		return job.Job{}, err
 	}

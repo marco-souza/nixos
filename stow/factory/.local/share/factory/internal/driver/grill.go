@@ -81,11 +81,15 @@ func GrillTurn(ctx context.Context, repo, id string, d deps.Deps, answer *string
 			inputs = append(inputs, f)
 		}
 	}
+	assignment := "One turn of the grill. Question file: " + questionFile
+	if j.Size != "" {
+		assignment += "\nSize: " + string(j.Size) + " (set by the human)"
+	}
 	spec := agentSpec{
 		Role:       "requirements",
 		Kind:       handoff.Requirements,
 		Output:     r.out(handoff.Requirements, ""),
-		Assignment: "One turn of the grill. Question file: " + questionFile,
+		Assignment: assignment,
 		Inputs:     inputs,
 	}
 	// Every grill turn is fresh: it answers its own question file.
