@@ -284,14 +284,24 @@ func nextAttempt(runDir, role string) (int, error) {
 	return n + 1, nil
 }
 
-// resumable is the last session of role the driver started, when an unblock
-// asks for a resume: a record of the role, not a child's, with a session.
-func (r *run) resumable(role string) (job.AgentRecord, bool) {
+// resumable is the session of the agent that got stuck, when an unblock asks
+// for a resume: the latest record of this visit for the same role, output and
+// assignment, not a child's, with a session. An unblock keeps the visit, so
+// the stuck attempt is in it and earlier trips are not.
+func (r *run) resumable(s agentSpec) (job.AgentRecord, bool) {
 	if r.snapshot().ResumeWith == "" {
 		return job.AgentRecord{}, false
 	}
+	visit, err := os.Stat(r.visitFile())
+	if err != nil {
+		return job.AgentRecord{}, false
+	}
 	return job.LatestAgentRecord(r.paths, func(a job.AgentRecord) bool {
-		return a.Role == role && a.Parent == "" && a.SessionID != ""
+		if a.Role != s.Role || a.Parent != "" || a.SessionID == "" || a.Output != s.Output || a.Assignment != s.Assignment {
+			return false
+		}
+		f, err := os.Stat(r.paths.AgentRecord(a.Base))
+		return err == nil && !f.ModTime().Before(visit.ModTime())
 	})
 }
 
@@ -332,7 +342,7 @@ func (r *run) startAgent(ctx context.Context, s agentSpec, mayResume bool) (*att
 	var prompt string
 	last, resume := job.AgentRecord{}, false
 	if mayResume {
-		last, resume = r.resumable(s.Role)
+		last, resume = r.resumable(s)
 	}
 	if resume {
 		files.SessionID = last.SessionID
@@ -375,7 +385,7 @@ func (r *run) startAgent(ctx context.Context, s agentSpec, mayResume bool) (*att
 	}
 	if err := job.SaveAgentRecord(paths.AgentRecord(name), job.AgentRecord{
 		Base: name, Window: window, Role: s.Role, SessionID: files.SessionID,
-		Harness: string(h.Harness), Kind: string(s.Kind), Output: s.Output,
+		Harness: string(h.Harness), Kind: string(s.Kind), Output: s.Output, Assignment: s.Assignment,
 		System: files.System, Task: files.Task, Script: req.ScriptFile, Log: req.LogFile, Done: req.DoneFile,
 		Cwd: req.Cwd,
 	}); err != nil {
@@ -397,6 +407,8 @@ func (r *run) startAgent(ctx context.Context, s agentSpec, mayResume bool) (*att
 	stopBeat := r.heartbeat(window, req.LogFile, h.Harness)
 	if err := r.deps.Spawner.Start(ctx, req); err != nil {
 		stopBeat()
+		// An agent that never started has no session to resume.
+		_ = os.Remove(paths.AgentRecord(name))
 		_ = r.update(func(j *job.Job) { j.Running = slices.DeleteFunc(j.Running, func(w string) bool { return w == window }) })
 		return nil, err
 	}

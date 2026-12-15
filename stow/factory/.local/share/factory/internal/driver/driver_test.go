@@ -289,9 +289,10 @@ func newAgentRun(t *testing.T, act func(req proc.SpawnRequest, task string) int)
 // builderSpec writes nothing itself: the agent writes "ok" to its output to pass.
 func builderSpec(r *run) agentSpec {
 	return agentSpec{
-		Role:   "builder-general",
-		Kind:   handoff.Build,
-		Output: filepath.Join(r.paths.JobDir, "build.md"),
+		Role:       "builder-general",
+		Kind:       handoff.Build,
+		Output:     filepath.Join(r.paths.JobDir, "build.md"),
+		Assignment: "Task T1",
 		Check: func(text string) handoff.Check {
 			return handoff.Check{OK: strings.TrimSpace(text) == "ok", Problem: "not ok"}
 		},
@@ -343,7 +344,7 @@ func TestStartAgentWritesRecordAndEnv(t *testing.T) {
 	base := filepath.Join(r.paths.RunDir, "builder-general-1")
 	want := job.AgentRecord{
 		Base: "builder-general-1", Window: "builder-general", Role: "builder-general", SessionID: got.SessionID,
-		Harness: "claude", Kind: "build", Output: s.Output,
+		Harness: "claude", Kind: "build", Output: s.Output, Assignment: "Task T1",
 		System: base + ".system.md", Task: base + ".task.md", Script: base + ".sh",
 		Log:  filepath.Join(r.paths.LogsDir, "builder-general-1.log"),
 		Done: filepath.Join(r.paths.DoneDir, "builder-general-1"),
@@ -371,6 +372,7 @@ func TestStartAgentWritesRecordAndEnv(t *testing.T) {
 // the failure and applies an unblock with a decision file.
 func failThenUnblock(t *testing.T, r *run) (decision string) {
 	t.Helper()
+	enterVisit(t, r)
 	res, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)})
 	if err != nil {
 		t.Fatal(err)
@@ -378,6 +380,20 @@ func failThenUnblock(t *testing.T, r *run) (decision string) {
 	if res[0].OK {
 		t.Fatal("the first visit passed, want a failure")
 	}
+	return unblock(t, r)
+}
+
+func enterVisit(t *testing.T, r *run) {
+	t.Helper()
+	if err := r.enterVisit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// unblock routes a failure of the build stage and applies an unblock with a
+// decision file, then enters the stage again as the driver's step does.
+func unblock(t *testing.T, r *run) (decision string) {
+	t.Helper()
 	decision = filepath.Join(r.paths.JobDir, "decision-1.md")
 	j, err := machine.Route(r.snapshot(), machine.Outcome{Kind: machine.OutcomeFailed, Stage: job.StageBuild, Reason: "blocked"}, r.limits(), time.Now())
 	if err != nil {
@@ -389,6 +405,7 @@ func failThenUnblock(t *testing.T, r *run) (decision string) {
 	if err := r.update(func(cur *job.Job) { *cur = j }); err != nil {
 		t.Fatal(err)
 	}
+	enterVisit(t, r)
 	return decision
 }
 
@@ -403,6 +420,8 @@ func TestUnblockResumesLastSession(t *testing.T) {
 	})
 	decision := failThenUnblock(t, r)
 	last := loadRecord(t, r, "builder-general-2")
+	// The real command line: the run script is written, not run.
+	r.deps.CommandFor = nil
 
 	res, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)})
 	if err != nil {
@@ -427,6 +446,13 @@ func TestUnblockResumesLastSession(t *testing.T) {
 	if log := activity(t, r); !strings.Contains(log, "resume builder-general-3 (claude)") {
 		t.Errorf("activity log lacks the resume:\n%s", log)
 	}
+	script, err := os.ReadFile(got.Script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "claude -p ") || !strings.Contains(string(script), " --resume "+last.SessionID+" ") {
+		t.Errorf("run script does not resume %s:\n%s", last.SessionID, script)
+	}
 }
 
 func TestRetryAfterResumeRunsFresh(t *testing.T) {
@@ -450,6 +476,7 @@ func TestResumeWithoutRecordRunsFresh(t *testing.T) {
 		writeOK(t, builderSpec(r).Output)
 		return 0
 	})
+	enterVisit(t, r)
 	r.job.ResumeWith = filepath.Join(r.paths.JobDir, "decision-1.md")
 	// Neither a child's record nor one without a session can be resumed.
 	for _, a := range []job.AgentRecord{
@@ -478,11 +505,7 @@ func TestResumeWithoutRecordRunsFresh(t *testing.T) {
 func TestUnblockResumesOnlyTheStuckSpawn(t *testing.T) {
 	var r *run
 	t1 := func() agentSpec { return builderSpec(r) }
-	t2 := func() agentSpec {
-		s := builderSpec(r)
-		s.Output = filepath.Join(r.paths.JobDir, "build-t2.md")
-		return s
-	}
+	t2 := func() agentSpec { return t2Spec(r) }
 	r = newAgentRun(t, func(_ proc.SpawnRequest, task string) int {
 		switch {
 		case strings.Contains(task, "decision-1.md") && strings.Contains(task, t1().Output):
@@ -517,5 +540,97 @@ func TestUnblockResumesOnlyTheStuckSpawn(t *testing.T) {
 	}
 	if got := r.snapshot().ResumeWith; got != "" {
 		t.Errorf("ResumeWith = %q after the stuck spawn, want it cleared", got)
+	}
+}
+
+func t2Spec(r *run) agentSpec {
+	s := builderSpec(r)
+	s.Output, s.Assignment = filepath.Join(r.paths.JobDir, "build-t2.md"), "Task T2"
+	return s
+}
+
+// T1 was built, then the stage failed on something that is no agent (a
+// push): after the unblock, T2's builder has no session of its own to resume.
+func TestUnblockAfterNonAgentFailureRunsFresh(t *testing.T) {
+	var r *run
+	r = newAgentRun(t, func(req proc.SpawnRequest, _ string) int {
+		if strings.HasSuffix(req.Window, "-2") {
+			writeOK(t, t2Spec(r).Output)
+		} else {
+			writeOK(t, builderSpec(r).Output)
+		}
+		return 0
+	})
+	enterVisit(t, r)
+	if _, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)}); err != nil {
+		t.Fatal(err)
+	}
+	t1 := loadRecord(t, r, "builder-general-1")
+	unblock(t, r)
+	if _, err := r.spawn(t.Context(), []agentSpec{t2Spec(r)}); err != nil {
+		t.Fatal(err)
+	}
+	got := loadRecord(t, r, "builder-general-2")
+	if got.SessionID == t1.SessionID || !uuidRE.MatchString(got.SessionID) {
+		t.Errorf("T2 session ID = %q, want a new one (T1 %q)", got.SessionID, t1.SessionID)
+	}
+	if got.Assignment != "Task T2" {
+		t.Errorf("assignment = %q, want Task T2", got.Assignment)
+	}
+	if log := activity(t, r); strings.Contains(log, "resume") {
+		t.Errorf("want a fresh start:\n%s", log)
+	}
+}
+
+// A session from an earlier visit, such as the last trip's reviewer, is not
+// the one that got stuck.
+func TestResumeSkipsEarlierVisits(t *testing.T) {
+	var r *run
+	reviewer := func() agentSpec {
+		s := builderSpec(r)
+		s.Role, s.Kind, s.Assignment = "reviewer-code", handoff.Review, "Review the trip"
+		return s
+	}
+	r = newAgentRun(t, func(proc.SpawnRequest, string) int {
+		writeOK(t, reviewer().Output)
+		return 0
+	})
+	old := job.AgentRecord{Base: "earlier-trip", Role: "reviewer-code", SessionID: "s-old", Output: reviewer().Output, Assignment: reviewer().Assignment}
+	file := r.paths.AgentRecord(old.Base)
+	if err := job.SaveAgentRecord(file, old); err != nil {
+		t.Fatal(err)
+	}
+	past := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(file, past, past); err != nil {
+		t.Fatal(err)
+	}
+	enterVisit(t, r)
+	r.job.ResumeWith = filepath.Join(r.paths.JobDir, "decision-1.md")
+	if _, err := r.spawn(t.Context(), []agentSpec{reviewer()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadRecord(t, r, "reviewer-code-1"); got.SessionID == old.SessionID {
+		t.Errorf("resumed the earlier visit's session %q", got.SessionID)
+	}
+	if log := activity(t, r); strings.Contains(log, "resume") {
+		t.Errorf("want a fresh start:\n%s", log)
+	}
+}
+
+// failingSpawner cannot start anything.
+type failingSpawner struct{ proc.InlineSpawner }
+
+func (failingSpawner) Start(context.Context, proc.SpawnRequest) error {
+	return errors.New("no terminal")
+}
+
+func TestFailedStartLeavesNoRecord(t *testing.T) {
+	r := newAgentRun(t, nil)
+	r.deps.Spawner = failingSpawner{}
+	if _, err := r.spawn(t.Context(), []agentSpec{builderSpec(r)}); err == nil {
+		t.Fatal("spawn succeeded, want the start error")
+	}
+	if _, err := os.Stat(r.paths.AgentRecord("builder-general-1")); !os.IsNotExist(err) {
+		t.Errorf("record of an agent that never started: %v", err)
 	}
 }

@@ -310,7 +310,7 @@ func TestAgentRecordRoundTrip(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "run", "b.agent.json")
 	want := AgentRecord{
 		Base: "b", Window: "w", Role: "builder", Parent: "p", SessionID: "s", Harness: "claude",
-		Kind: "agent", Output: "o", System: "sys", Task: "t", Script: "sc", Log: "l", Done: "d", Cwd: "/c",
+		Kind: "agent", Output: "o", Assignment: "a", System: "sys", Task: "t", Script: "sc", Log: "l", Done: "d", Cwd: "/c",
 	}
 	if err := SaveAgentRecord(file, want); err != nil {
 		t.Fatal(err)

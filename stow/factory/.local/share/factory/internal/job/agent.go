@@ -9,20 +9,21 @@ import (
 
 // AgentRecord describes one agent run, in run/<base>.agent.json.
 type AgentRecord struct {
-	Base      string `json:"base"`
-	Window    string `json:"window,omitempty"`
-	Role      string `json:"role,omitempty"`
-	Parent    string `json:"parent,omitempty"`
-	SessionID string `json:"sessionId,omitempty"`
-	Harness   string `json:"harness,omitempty"`
-	Kind      string `json:"kind,omitempty"`
-	Output    string `json:"output,omitempty"`
-	System    string `json:"system,omitempty"`
-	Task      string `json:"task,omitempty"`
-	Script    string `json:"script,omitempty"`
-	Log       string `json:"log,omitempty"`
-	Done      string `json:"done,omitempty"`
-	Cwd       string `json:"cwd,omitempty"`
+	Base       string `json:"base"`
+	Window     string `json:"window,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Parent     string `json:"parent,omitempty"`
+	SessionID  string `json:"sessionId,omitempty"`
+	Harness    string `json:"harness,omitempty"`
+	Kind       string `json:"kind,omitempty"`
+	Output     string `json:"output,omitempty"`
+	Assignment string `json:"assignment,omitempty"`
+	System     string `json:"system,omitempty"`
+	Task       string `json:"task,omitempty"`
+	Script     string `json:"script,omitempty"`
+	Log        string `json:"log,omitempty"`
+	Done       string `json:"done,omitempty"`
+	Cwd        string `json:"cwd,omitempty"`
 }
 
 // SaveAgentRecord writes a to file through <file>.tmp and a rename.
