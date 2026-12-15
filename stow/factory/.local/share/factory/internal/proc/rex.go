@@ -157,17 +157,21 @@ func (s RexSpawner) Start(ctx context.Context, req SpawnRequest) error {
 	if req.Interactive {
 		focus, keep = "--focus=true", nil
 	}
-	var args []string
+	cmd := []string{"--", "bash", req.ScriptFile}
+	window := []string{"window", "new", "-s", sid, req.Window, "-c", req.Cwd, focus}
+	window = append(append(window, keep...), "--json")
+	block, err := "", error(nil)
 	if parent, ok := s.readBlock(req.JobID, req.Parent); ok && req.Parent != "" {
-		args = []string{"split", "-s", sid, "-b", parent.Block, "--split=below", focus}
-		args = append(args, keep...)
-		args = append(args, "-c", req.Cwd, "--label", req.Window, "--json")
+		split := []string{"split", "-s", sid, "-b", parent.Block, "--split=below", focus}
+		split = append(append(split, keep...), "-c", req.Cwd, "--label", req.Window, "--json")
+		block, err = s.open(ctx, append(split, cmd...)...)
+		if err != nil {
+			// A stale parent block: a window of its own.
+			block, err = s.open(ctx, append(window, cmd...)...)
+		}
 	} else {
-		args = []string{"window", "new", "-s", sid, req.Window, "-c", req.Cwd, focus}
-		args = append(args, keep...)
-		args = append(args, "--json")
+		block, err = s.open(ctx, append(window, cmd...)...)
 	}
-	block, err := s.open(ctx, append(args, "--", "bash", req.ScriptFile)...)
 	if err != nil {
 		return err
 	}
@@ -197,6 +201,7 @@ func (s RexSpawner) Kill(jobID, window string) {
 	}
 	sid, ok := s.session(jobID)
 	if !ok {
+		_ = os.Remove(s.blockFile(jobID, window))
 		return
 	}
 	// A block that is gone already is fine.

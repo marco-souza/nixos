@@ -237,6 +237,9 @@ func TestRexIsAlive(t *testing.T) {
 	if len(rr.calls) != 0 {
 		t.Errorf("no rex.session: Kill called rex: %q", rr.calls)
 	}
+	if _, err := os.Stat(filepath.Join(p.RunDir, "a.block")); !os.IsNotExist(err) {
+		t.Errorf("no rex.session: a.block still there: %v", err)
+	}
 }
 
 func TestRexKillRemovesBlockFile(t *testing.T) {
@@ -267,7 +270,7 @@ func TestRexKillAgentsSkipsDriver(t *testing.T) {
 		}
 	}
 	s.KillAgents("j")
-	if len(rr.find("block close -s s1 block:1")) != 1 || len(rr.find("block close -s s1 block:2")) != 1 || len(rr.find("block close block:0")) != 0 {
+	if len(rr.find("block close -s s1 block:1")) != 1 || len(rr.find("block close -s s1 block:2")) != 1 || len(rr.find("block close -s s1 block:0")) != 0 {
 		t.Errorf("calls = %q", rr.calls)
 	}
 	if _, err := os.Stat(filepath.Join(p.RunDir, "driver.block")); err != nil {
@@ -331,8 +334,10 @@ func TestRespawnDriverReplacesOldAndPlaceholder(t *testing.T) {
 	}
 }
 
-// TestFakeRexLifecycle drives the real fakerex through RexSpawner.
-func TestFakeRexLifecycle(t *testing.T) {
+// buildFakeRex builds fakerex as `rex` on PATH, with a fresh FAKEREX_DIR, and
+// returns that folder.
+func buildFakeRex(t *testing.T) string {
+	t.Helper()
 	root, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -346,6 +351,12 @@ func TestFakeRexLifecycle(t *testing.T) {
 	state := t.TempDir()
 	t.Setenv("FAKEREX_DIR", state)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return state
+}
+
+// TestFakeRexLifecycle drives the real fakerex through RexSpawner.
+func TestFakeRexLifecycle(t *testing.T) {
+	state := buildFakeRex(t)
 
 	repo := testkit.TempRepo(t).Repo
 	p := job.NewPaths(repo, "j")
@@ -360,6 +371,12 @@ func TestFakeRexLifecycle(t *testing.T) {
 	if err := s.Start(context.Background(), req); err != nil {
 		t.Fatal(err)
 	}
+	// Ends the session's placeholder and driver, which would sleep on.
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(p.RexSession()); err == nil {
+			_, _ = RealRunner{}.Run(context.Background(), []string{"rex", "kill", strings.TrimSpace(string(b))}, Opts{})
+		}
+	})
 	if !until(func() bool { _, ok := ReadExitCode(req.DoneFile); return ok }) {
 		t.Fatal("the run script never wrote its exit code")
 	}
@@ -384,28 +401,13 @@ func TestFakeRexLifecycle(t *testing.T) {
 	if !s.IsAlive("j", "driver") {
 		t.Error("driver not alive")
 	}
-	// Ends the placeholder and the driver, which would otherwise sleep on.
-	if _, err := Run(context.Background(), RealRunner{}, []string{"rex", "kill", "session-1"}, Opts{}); err != nil {
-		t.Error(err)
-	}
 	if b, _ := os.ReadFile(filepath.Join(state, "calls.log")); !strings.Contains(string(b), "window new -s session-1 quick") {
 		t.Errorf("calls.log = %s", b)
 	}
 }
 
 func TestFakeRexBlockCommandsNeedTheirSession(t *testing.T) {
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	bin := t.TempDir()
-	build := exec.Command("go", "build", "-o", filepath.Join(bin, "rex"), "./internal/testkit/fakerex") //nolint:noctx // test setup
-	build.Dir = filepath.Join(root, "..", "..")
-	if msg, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build fakerex: %v\n%s", err, msg)
-	}
-	t.Setenv("FAKEREX_DIR", t.TempDir())
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_ = buildFakeRex(t)
 	rex := func(args ...string) Result {
 		t.Helper()
 		r, err := RealRunner{}.Run(context.Background(), append([]string{"rex"}, args...), Opts{})
@@ -437,4 +439,28 @@ func TestFakeRexBlockCommandsNeedTheirSession(t *testing.T) {
 		t.Errorf("close with its session: %+v", r)
 	}
 	rex("kill", sid)
+}
+
+func TestRexStartStaleParentFallsBackToWindow(t *testing.T) {
+	s, rr, p := rexSetup(t, map[string]Result{
+		"split ":      {Code: 3},
+		"window new ": {Stdout: `{"block_ids": ["block:8"]}`},
+	})
+	if err := os.WriteFile(p.RexSession(), []byte("s1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeBlock("j", "parent", blockRef{Block: "block:5"}); err != nil {
+		t.Fatal(err)
+	}
+	req := rexReq(p, "child")
+	req.Parent = "parent"
+	if err := s.Start(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(rr.find("split ")) != 1 || len(rr.find("window new -s s1 child")) != 1 {
+		t.Errorf("calls = %q", rr.calls)
+	}
+	if got := readBlockFile(t, filepath.Join(p.RunDir, "child.block")); got.Block != "block:8" {
+		t.Errorf("child.block = %+v", got)
+	}
 }
