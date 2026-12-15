@@ -229,7 +229,7 @@ everything else is under `internal/`.
   those calls carry `//go:build unix`.
 - **Signals**: the CLI and `run --here` keep Go's defaults; only `dashboard`
   shuts down gracefully, and `proc.RunTTY` (`attach` in this terminal) leaves
-  Ctrl-C and Ctrl-\ to the program it runs.
+  Ctrl-C, Ctrl-\ and a hangup to the program it runs.
 - **Output**: human lines go to injected writers through `ui.Paint` or
   `ui.PaintTo`. Color has one rule, `tail.UseColor(w)`: `NO_COLOR` and
   `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.

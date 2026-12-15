@@ -243,6 +243,10 @@ func TestRunScriptCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A hangup or kill of the script still removes them.
+	if want := "set -o pipefail\ntrap " + Shq("rm -f "+Shq(marker)) + " HUP TERM\n"; !strings.Contains(s, want) {
+		t.Errorf("script =\n%s\nwant\n%s", s, want)
+	}
 	// After the done file, so a waiting driver never sees the marker gone first.
 	if want := "echo \"$status\" > " + Shq(done) + "\nrm -f " + Shq(marker) + "\n"; !strings.HasSuffix(s, want) {
 		t.Errorf("script =\n%s\nwant suffix\n%s", s, want)
@@ -255,5 +259,40 @@ func TestRunScriptCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Errorf("marker left behind: %v", err)
+	}
+}
+
+func TestRunScriptTrapOnlyWithCleanup(t *testing.T) {
+	dir := t.TempDir()
+	s, err := WriteRunScript("factory", SpawnRequest{
+		Cwd: dir, Command: "true", ScriptFile: filepath.Join(dir, "a.sh"), DoneFile: filepath.Join(dir, "d"), Interactive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(s, "trap") {
+		t.Errorf("script without Cleanup traps:\n%s", s)
+	}
+}
+
+func TestRunScriptHangupRemovesCleanup(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "x.attached")
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The command hangs up its own script, as a closed terminal does.
+	req := SpawnRequest{
+		Cwd: dir, Command: "kill -HUP $$", ScriptFile: filepath.Join(dir, "a.sh"), DoneFile: filepath.Join(dir, "d"),
+		Interactive: true, Cleanup: []string{marker},
+	}
+	if _, err := WriteRunScript("factory", req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (RealRunner{}).Run(context.Background(), []string{"bash", req.ScriptFile}, Opts{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Errorf("marker left behind after a hangup: %v", err)
 	}
 }

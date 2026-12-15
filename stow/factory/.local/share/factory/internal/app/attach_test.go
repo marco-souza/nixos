@@ -321,6 +321,45 @@ func TestAttachRexOpensTabAndWaits(t *testing.T) {
 	}
 }
 
+func TestAttachStoppedWaitKeepsMarker(t *testing.T) {
+	e := newAttachEnv(t, "rex")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	// The tab opens and keeps running; then the wait is stopped.
+	e.sp.act = func(proc.SpawnRequest) {
+		e.sp.alive = true
+		cancel()
+	}
+	e.d.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	_, err := Attach(ctx, e.repo, "demo", "", e.d, false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	// The TUI still runs: its run script removes the marker when it exits.
+	if _, err := os.Stat(e.paths.Attached(e.rec.Base)); err != nil {
+		t.Errorf("marker removed while the TUI runs: %v", err)
+	}
+	if e.sp.drivers != 0 || len(loadJob(t, e).Decisions) != 0 {
+		t.Error("a stopped wait settled the job")
+	}
+}
+
+func TestAttachFailedStartRemovesMarker(t *testing.T) {
+	e := newAttachEnv(t, "rex")
+	e.d.Spawner = failingStart{e.sp}
+	if _, err := Attach(t.Context(), e.repo, "demo", "", e.d, false); err == nil {
+		t.Fatal("want the start error")
+	}
+	if _, err := os.Stat(e.paths.Attached(e.rec.Base)); !os.IsNotExist(err) {
+		t.Errorf("marker left behind after a failed start: %v", err)
+	}
+}
+
+// failingStart cannot open a tab.
+type failingStart struct{ *attachSpawner }
+
+func (failingStart) Start(context.Context, proc.SpawnRequest) error { return errors.New("no rex") }
+
 func TestAttachNoSession(t *testing.T) {
 	tests := []struct {
 		name, window, msg string

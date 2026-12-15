@@ -67,12 +67,23 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 	tmp := Shq(req.ScriptFile + ".tmp")
 	// Each run gets its own scratch folder, deleted here: agents can't run
 	// `rm -rf` (the managed policy denies it). Playwright saves into it too.
-	lines := []string{
-		"#!/usr/bin/env bash",
-		"set -o pipefail",
-		"cd " + Shq(req.Cwd) + " || " + cdFail,
-		"mkdir -p " + tmp + " && export TMPDIR=" + tmp + " PLAYWRIGHT_MCP_OUTPUT_DIR=" + tmp + "/playwright",
+	cleanup := ""
+	if len(req.Cleanup) > 0 {
+		quoted := make([]string, len(req.Cleanup))
+		for i, f := range req.Cleanup {
+			quoted[i] = Shq(f)
+		}
+		cleanup = "rm -f " + strings.Join(quoted, " ")
 	}
+	lines := []string{"#!/usr/bin/env bash", "set -o pipefail"}
+	if cleanup != "" {
+		// A closed terminal or tab, or a kill, still cleans up.
+		lines = append(lines, "trap "+Shq(cleanup)+" HUP TERM")
+	}
+	lines = append(lines,
+		"cd "+Shq(req.Cwd)+" || "+cdFail,
+		"mkdir -p "+tmp+" && export TMPDIR="+tmp+" PLAYWRIGHT_MCP_OUTPUT_DIR="+tmp+"/playwright",
+	)
 	for _, k := range slices.Sorted(maps.Keys(req.Env)) {
 		lines = append(lines, "export "+k+"="+Shq(req.Env[k]))
 	}
@@ -82,12 +93,8 @@ func WriteRunScript(self string, req SpawnRequest) (string, error) {
 		lines = append(lines, req.Command+" 2>&1 | tee -a "+Shq(req.LogFile)+tail, `status="${PIPESTATUS[0]}"`)
 	}
 	lines = append(lines, "rm -rf "+tmp, `echo "$status" > `+Shq(req.DoneFile))
-	if len(req.Cleanup) > 0 {
-		quoted := make([]string, len(req.Cleanup))
-		for i, f := range req.Cleanup {
-			quoted[i] = Shq(f)
-		}
-		lines = append(lines, "rm -f "+strings.Join(quoted, " "))
+	if cleanup != "" {
+		lines = append(lines, cleanup)
 	}
 	script := strings.Join(lines, "\n") + "\n"
 	if err := os.WriteFile(req.ScriptFile, []byte(script), 0o600); err != nil {

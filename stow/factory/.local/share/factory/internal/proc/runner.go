@@ -118,8 +118,9 @@ func Run(ctx context.Context, run Runner, argv []string, o Opts) (Result, error)
 
 // RunTTY runs argv in dir on this process's terminal (stdin, stdout and
 // stderr) and returns its exit code. The error means only that it could not
-// start. While it runs, this process ignores Ctrl-C and Ctrl-\: they belong
-// to the program on the terminal, which gets them from the terminal itself.
+// start. While it runs, this process ignores Ctrl-C and Ctrl-\, which belong
+// to the program on the terminal, and a hangup, so a closed terminal ends
+// the program, not this process: RunTTY returns and the caller cleans up.
 func RunTTY(ctx context.Context, argv []string, dir string) (int, error) {
 	if len(argv) == 0 {
 		return 0, errors.New("empty command")
@@ -129,7 +130,7 @@ func RunTTY(ctx context.Context, argv []string, dir string) (int, error) {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// Caught, not ignored: an ignored signal would stay ignored in the child.
 	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT)
+	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGHUP)
 	defer signal.Stop(sig)
 	err := cmd.Run()
 	var exit *exec.ExitError
