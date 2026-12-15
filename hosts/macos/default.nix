@@ -105,6 +105,16 @@
         git@github.com:marco-souza/nvim.git ~/.config/nvim
     fi
 
+    # Rex.app has no cask and self-updates (it also ships the rex CLI), so
+    # only install it when missing.
+    if [ ! -d /Applications/Rex.app ]; then
+      dmg=$(mktemp -d)/rex.dmg
+      curl -fsSL -o "$dmg" https://blob.superlogical.com/download/rex-app/stable/latest.dmg
+      mnt=$(hdiutil attach -nobrowse -readonly "$dmg" | awk -F'\t' '/\/Volumes\// { print $NF }')
+      cp -R "$mnt/Rex.app" /Applications/
+      hdiutil detach "$mnt" -quiet
+    fi
+
     if [ -d ~/w/marco-souza/nixos/ ]; then
       cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh tmux ghostty pi mise factory rex
     fi

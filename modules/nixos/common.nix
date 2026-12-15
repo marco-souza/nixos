@@ -1,6 +1,6 @@
 # Base for every NixOS machine (laptop, homelab, ...).
 # Host-specific bits live in hosts/<name>/default.nix.
-{ config, pkgs, username, ... }:
+{ config, pkgs, inputs, username, ... }:
 
 {
   imports = [ ./desktop.nix ];
@@ -102,6 +102,10 @@
       package = config.programs._1password-gui.package;
       appendExtraArgs = [ "--silent" ];
     })
+
+    # Rex has no Linux client yet; this is the server + CLI. A personal server
+    # starts on the first connection (e.g. `rex -S ssh://marco@homelab ls` from the Mac).
+    inputs.rex.packages.${pkgs.stdenv.hostPlatform.system}.rex
   ];
 
   # Some programs need SUID wrappers, can be configured further or are
