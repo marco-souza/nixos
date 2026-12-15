@@ -111,3 +111,27 @@ func TestLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigSpawnerDefaults(t *testing.T) {
+	d := Defaults()
+	if d.Spawner != "auto" || d.MaxSubagents != 3 {
+		t.Fatalf("defaults: spawner %q, maxSubagents %d", d.Spawner, d.MaxSubagents)
+	}
+	for _, tc := range []struct{ name, json, want string }{
+		{"unknown spawner", `{"spawner":"tmux"}`, "unknown spawner"},
+		{"zero subagents", `{"maxSubagents":0}`, "maxSubagents"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Load(write(t, tc.json))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	for _, s := range []string{"auto", "rex", "process"} {
+		cfg, err := Load(write(t, `{"spawner":"`+s+`"}`))
+		if err != nil || cfg.Spawner != s {
+			t.Fatalf("spawner %s: %v, %q", s, err, cfg.Spawner)
+		}
+	}
+}

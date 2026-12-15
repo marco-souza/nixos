@@ -73,6 +73,15 @@ const (
 	DeliverReport Deliverable = "report"
 )
 
+// Size is the workflow a job follows. The zero value is large.
+type Size string
+
+// The sizes of a job.
+const (
+	SizeSmall Size = "small"
+	SizeLarge Size = "large"
+)
+
 // TripRecord is what one trip of one cycle produced.
 type TripRecord struct {
 	Cycle           int               `json:"cycle"`
@@ -104,6 +113,13 @@ type Job struct {
 	// Harness is fixed at `factory new`; every role of the job runs on it.
 	Harness     config.Harness `json:"harness"`
 	Deliverable Deliverable    `json:"deliverable,omitempty"`
+	// Size is the workflow; "" is large.
+	Size Size `json:"size,omitempty"`
+	// Spawner is "rex" or "process"; "" is process.
+	Spawner string `json:"spawner,omitempty"`
+	// ResumeWith is a decision file. While it is set, the current stage's
+	// agents resume their last session.
+	ResumeWith string `json:"resumeWith,omitempty"`
 	// Decisions are the decision-<k>.md files from `factory unblock`; every
 	// later agent reads them.
 	Decisions           []string   `json:"decisions"`
@@ -176,6 +192,9 @@ func New(a NewArgs) Job {
 		UpdatedAt:    now,
 	}
 }
+
+// Small is true for a job on the small workflow.
+func (j Job) Small() bool { return j.Size == SizeSmall }
 
 // Clone is a deep copy: it shares no slice, map or pointer with j.
 func (j Job) Clone() Job {

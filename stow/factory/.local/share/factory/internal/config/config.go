@@ -73,6 +73,9 @@ type Config struct {
 	MaxDiscoveryLoops int                         `json:"maxDiscoveryLoops"`
 	QAReadyTimeoutMin int                         `json:"qaReadyTimeoutMin"`
 	QAPollSec         int                         `json:"qaPollSec"`
+	// Spawner is "auto" (rex when reachable), "rex" or "process".
+	Spawner      string `json:"spawner"`
+	MaxSubagents int    `json:"maxSubagents"`
 }
 
 // Defaults is the config of a repo with no .factory.json.
@@ -91,6 +94,8 @@ func Defaults() Config {
 		MaxDiscoveryLoops: 3,
 		QAReadyTimeoutMin: 20,
 		QAPollSec:         15,
+		Spawner:           "auto",
+		MaxSubagents:      3,
 	}
 }
 
@@ -163,7 +168,16 @@ func merge(base, over any) any {
 	return out
 }
 
+// Spawners are the values of Config.Spawner.
+var Spawners = []string{"auto", "rex", "process"}
+
 func (c Config) validate() error {
+	if !slices.Contains(Spawners, c.Spawner) {
+		return fmt.Errorf("unknown spawner %q (known: %s)", c.Spawner, strings.Join(Spawners, ", "))
+	}
+	if c.MaxSubagents < 1 {
+		return fmt.Errorf("maxSubagents must be at least 1, got %d", c.MaxSubagents)
+	}
 	for _, v := range c.Validators {
 		if !slices.Contains(KnownValidators, v) {
 			return fmt.Errorf("unknown validator %q (known: %s)", v, strings.Join(KnownValidators, ", "))

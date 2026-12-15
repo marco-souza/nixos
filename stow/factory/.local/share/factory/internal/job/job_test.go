@@ -264,3 +264,89 @@ func TestLockReleaseKeepsAnotherHoldersLock(t *testing.T) {
 		t.Errorf("release removed a lock it no longer holds: %v", err)
 	}
 }
+
+func TestJobNewFieldsRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "job.json")
+	j := newJob("/repo")
+	if j.Small() {
+		t.Fatal("a job without size must not be small")
+	}
+	if err := Save(file, &j, t0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Size != "" || got.Spawner != "" || got.ResumeWith != "" || got.Small() {
+		t.Fatalf("unset fields came back as %+v", got)
+	}
+	j.Size, j.Spawner, j.ResumeWith = SizeSmall, "rex", "/d1.md"
+	if err := Save(file, &j, t0); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = Load(file); err != nil {
+		t.Fatal(err)
+	}
+	if got.Size != SizeSmall || got.Spawner != "rex" || got.ResumeWith != "/d1.md" || !got.Small() {
+		t.Fatalf("round trip lost fields: %+v", got)
+	}
+	j.Size = SizeLarge
+	if j.Small() {
+		t.Fatal("large is not small")
+	}
+}
+
+func TestAgentRecordPaths(t *testing.T) {
+	p := NewPaths("/repo", "x")
+	if p.AgentRecord("b") != filepath.Join(p.RunDir, "b.agent.json") ||
+		p.RexSession() != filepath.Join(p.RunDir, "rex.session") ||
+		p.Attached("b") != filepath.Join(p.RunDir, "b.attached") {
+		t.Fatal("unexpected agent paths")
+	}
+}
+
+func TestAgentRecordRoundTrip(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "run", "b.agent.json")
+	want := AgentRecord{
+		Base: "b", Window: "w", Role: "builder", Parent: "p", SessionID: "s", Harness: "claude",
+		Kind: "agent", Output: "o", System: "sys", Task: "t", Script: "sc", Log: "l", Done: "d", Cwd: "/c",
+	}
+	if err := SaveAgentRecord(file, want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(file + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("tmp file left behind: %v", err)
+	}
+	got, err := LoadAgentRecord(file)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, err := LoadAgentRecord(file + ".missing"); err == nil {
+		t.Fatal("missing record must fail")
+	}
+}
+
+func TestLatestAgentRecord(t *testing.T) {
+	p := NewPaths(t.TempDir(), "x")
+	if _, ok := LatestAgentRecord(p, func(AgentRecord) bool { return true }); ok {
+		t.Fatal("no records, yet one matched")
+	}
+	for i, a := range []AgentRecord{{Base: "old", Role: "builder"}, {Base: "new", Role: "builder"}, {Base: "other", Role: "judge"}} {
+		f := p.AgentRecord(a.Base)
+		if err := SaveAgentRecord(f, a); err != nil {
+			t.Fatal(err)
+		}
+		mt := t0.Add(time.Duration(i) * time.Hour)
+		if err := os.Chtimes(f, mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, ok := LatestAgentRecord(p, func(a AgentRecord) bool { return a.Role == "builder" })
+	if !ok || got.Base != "new" {
+		t.Fatalf("got %+v, %v; want new", got, ok)
+	}
+	if _, ok := LatestAgentRecord(p, func(a AgentRecord) bool { return a.Role == "none" }); ok {
+		t.Fatal("no match must report false")
+	}
+}

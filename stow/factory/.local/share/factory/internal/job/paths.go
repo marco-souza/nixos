@@ -75,3 +75,16 @@ var DocKinds = []string{"requirements", "tech-discovery", "design", "spec", "tes
 
 // Doc is the job's doc of the given kind, such as "requirements".
 func (p Paths) Doc(kind string) string { return filepath.Join(p.DocsDir, kind+".md") }
+
+// AgentRecord is the file that describes one agent run, <base>.agent.json.
+func (p Paths) AgentRecord(base string) string {
+	return filepath.Join(p.RunDir, base+".agent.json")
+}
+
+// RexSession holds the ID of the job's rex session.
+func (p Paths) RexSession() string { return filepath.Join(p.RunDir, "rex.session") }
+
+// Attached exists while a human is attached to agent base.
+func (p Paths) Attached(base string) string {
+	return filepath.Join(p.RunDir, base+".attached")
+}
