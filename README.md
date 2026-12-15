@@ -63,6 +63,7 @@ make switch          # sudo nixos-rebuild switch --flake .
 make diff            # build and show what would change vs the running system
 make update          # bump flake.lock (commit it afterwards)
 make check           # validate the whole repo (also runs on push)
+make install         # git hooks + factory toolchain (setup runs it too)
 make mac             # macOS: darwin-rebuild switch --flake .
 ```
 

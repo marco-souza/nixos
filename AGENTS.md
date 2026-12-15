@@ -16,7 +16,7 @@ add a machine. Read it first.
 | `stow/factory/`              | The factory CLI (Go), its roles and dashboard                   |
 | `stow/<package>/`            | Dotfiles. Each package mirrors `$HOME` (`stow/zsh/.zshrc` → `~/.zshrc`) |
 | `stow.sh`                    | Wrapper around `stow` (`./stow.sh restow zsh`)                  |
-| `Makefile`                   | `switch`, `build`, `diff`, `update`, `check`, `mac`, `hardware` |
+| `Makefile`                   | `switch`, `build`, `diff`, `update`, `check`, `install`, `mac`, `hardware` |
 | `lefthook.yml`               | Git hooks for the factory's Go files: fmt and lint on commit, tests on push |
 
 Agent configs live in stow packages too:
@@ -34,7 +34,8 @@ agents. The factory lives in `stow/factory/`; the `factory` skill only wraps its
 
 ## Setup for a fresh checkout or worktree
 
-Nothing to install. Nix fetches everything it needs on evaluation.
+Nix fetches everything it needs on evaluation. `make install` sets up the git
+hooks and the factory toolchain; the machine setup runs it after stowing.
 `stow/factory` is Go: mise provides the toolchain (Go, golangci-lint, lefthook,
 tailwindcss, pinned in its `mise.toml`) and `mise run install` builds the
 binary. To check the install, run it with `FACTORY_BIN_DIR` set to a temp
@@ -43,7 +44,7 @@ folder: `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install && "$d/factory"
 The symlinks in `$HOME` (`~/.claude/skills/factory`,
 `~/.pi/agent/...`) point at the **main checkout**, so edits in a worktree aren't
 live until they're merged. Never run `./stow.sh`, `make switch`, `make boot`,
-`make mac`, `make update`, `make hardware`, `lefthook install` or
+`make mac`, `make update`, `make hardware`, `make install`, `lefthook install` or
 `mise run install` without `FACTORY_BIN_DIR` from an agent: they change the
 running system, `$HOME`, `flake.lock`, the git hooks or the real
 `~/.local/bin`. Run `lefthook run <hook> --no-auto-install`, so it never

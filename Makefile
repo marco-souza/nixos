@@ -4,7 +4,7 @@
 
 NIX := nix --extra-experimental-features 'nix-command flakes'
 
-.PHONY: switch boot build diff mac update check hardware
+.PHONY: switch boot build diff mac update check hardware install
 
 switch: ## Apply this machine's config now
 	sudo nixos-rebuild switch --flake .
@@ -36,6 +36,10 @@ check: ## Validate the whole repo; skips a step when its tool is missing
 	  $(NIX) flake check --no-build && \
 	  $(NIX) eval --raw .#darwinConfigurations.macos.system.drvPath >/dev/null && \
 	  $(NIX) fmt -- --check $$(git ls-files '*.nix' ':!:**/hardware-configuration.nix')
+
+install: ## Install the repo's dev dependencies: git hooks and the factory toolchain
+	lefthook install
+	cd stow/factory/.local/share/factory && mise trust --quiet && mise install
 
 hardware: ## Copy this machine's generated hardware config into hosts/<hostname>
 	cp /etc/nixos/hardware-configuration.nix hosts/$$(hostname)/

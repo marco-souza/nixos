@@ -139,7 +139,7 @@
     fi
 
     # Stow files
-    cd ~/w/marco-souza/nixos/ && sh stow.sh stow # every package in stow/
+    cd ~/w/marco-souza/nixos/ && sh stow.sh stow && make install # every package in stow/, then dev deps
 
     # Wakatime
 

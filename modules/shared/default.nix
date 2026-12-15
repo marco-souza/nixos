@@ -22,6 +22,7 @@
     curl
     ripgrep
     lazygit
+    lefthook # this repo's git hooks, installed by `make install`
     zenity # GTK dialogs (e.g. Brave's profile-in-use prompt)
 
     # LazyVim dependencies
