@@ -57,7 +57,7 @@
     ohMyZsh = {
       enable = true;
       theme = "ys";
-      plugins = [ "git" "tmux" "docker" ];
+      plugins = [ "git" "docker" ];
     };
   };
 
@@ -139,7 +139,7 @@
     fi
 
     # Stow files
-    cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh tmux ghostty pi mise factory rex
+    cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh pi mise factory rex
 
     # Wakatime
 

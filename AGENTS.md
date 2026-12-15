@@ -13,7 +13,6 @@ add a machine. Read it first.
 | `modules/nixos/common.nix`   | Base for every NixOS host: user, shell, services                |
 | `modules/nixos/desktop.nix`  | COSMIC desktop, audio, bluetooth, GUI apps                      |
 | `hosts/<name>/`              | `default.nix` + `hardware-configuration.nix` for each machine   |
-| `pkgs/`                      | Local derivations for software that isn't in nixpkgs (e.g. `orca-ide.nix`) |
 | `stow/factory/`              | The factory CLI (Go), its roles and dashboard                   |
 | `stow/<package>/`            | Dotfiles. Each package mirrors `$HOME` (`stow/zsh/.zshrc` → `~/.zshrc`) |
 | `stow.sh`                    | Wrapper around `stow` (`./stow.sh restow zsh`)                  |
@@ -22,17 +21,20 @@ add a machine. Read it first.
 
 Agent configs live in stow packages too:
 
-- `stow/claude/.claude/`: Claude Code settings, `skills/`, and the
-  `marco-plugins` marketplace.
-- `stow/pi/.pi/agent/`: pi agent settings, `skills/`, and
-  `scripts/task-pipeline` (a Bun + TypeScript CLI).
+- `stow/claude/.claude/`: Claude Code settings, the `marco-plugins`
+  marketplace, and the one copy of the instructions (`CLAUDE.md`) and
+  `skills/` that both agents use.
+- `stow/pi/.pi/agent/`: pi settings and extensions. Its `AGENTS.md` is a
+  symlink to `CLAUDE.md`, and `settings.json` loads `~/.claude/skills`. Only
+  pi-specific skills live in its own `skills/`. Subagents run as pi processes
+  in Rex panes (see the `implement-tasks` skill).
 
-The factory lives in `stow/factory/`; the Claude and pi `factory` skills only wrap its CLI.
+Add a skill once, in `stow/claude/.claude/skills/`, and write it for both
+agents. The factory lives in `stow/factory/`; the `factory` skill only wraps its CLI.
 
 ## Setup for a fresh checkout or worktree
 
-Nothing to install. Nix fetches everything it needs on evaluation. Only if you
-touch `stow/pi/.pi/agent/scripts/task-pipeline/` run `bun install` in that folder.
+Nothing to install. Nix fetches everything it needs on evaluation.
 `stow/factory` is Go: mise provides the toolchain (Go, golangci-lint, lefthook,
 tailwindcss, pinned in its `mise.toml`) and `mise run install` builds the
 binary. To check the install, run it with `FACTORY_BIN_DIR` set to a temp
@@ -61,7 +63,6 @@ Run what applies to the files you changed, from the checkout or worktree root:
 | `stow.sh`                     | `bash -n stow.sh`                                                        |
 | `stow/zsh/*`                  | `zsh -n <file>` (zsh syntax, so `bash -n` fails on it)                  |
 | `stow/factory/`               | `mise run check` in `stow/factory/.local/share/factory` (tidy, fmt, vet, lint, `go test -race`) |
-| `task-pipeline/`              | `bun test` in that folder                                                |
 | skills, agents, markdown      | No tooling. Reread the file and check its links, paths and names         |
 
 Add `--extra-experimental-features 'nix-command flakes'` to `nix` if flakes
@@ -72,8 +73,6 @@ Known failures on `main`, not caused by your change:
 - `make check` (`nix flake check`) fails, because
   `hosts/homelab/hardware-configuration.nix` is a placeholder that throws until
   it is replaced on that machine. Use the per-host evals above.
-- `bun test` in `task-pipeline/` has 8 failing tests (119 pass). Don't add to
-  that count.
 - None for `stow/factory`: `mise run check` passes.
 
 There is no dev server. The one web UI is the factory dashboard

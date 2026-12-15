@@ -26,3 +26,6 @@
 .claude/feedback/*
 .claude/gh-pr*
 .claude/skills/mycelium-*
+.claude/plans/
+.claude/.last-update-result.json
+.claude/*.bak

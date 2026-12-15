@@ -21,11 +21,9 @@ nixos/
 │   ├── claude/.claude/              # Claude Code config, skills, plugins
 │   ├── cosmic/.config/cosmic/       # COSMIC desktop settings
 │   ├── factory/.local/              # Factory CLI (`factory`, Go), roles, dashboard
-│   ├── ghostty/.config/ghostty/     # Terminal emulator config
-│   ├── mise/mise.toml               # Tool version manager
+│   ├── mise/.config/mise/           # Tool version manager
 │   ├── pi/.pi/                      # Pi coding agent config + skills
 │   ├── rex/.config/rex/             # Rex terminal config (init.lua)
-│   ├── tmux/.tmux.conf              # Terminal multiplexer
 │   └── zsh/                         # Shell config, aliases, utilities
 ├── Makefile                         # Shortcuts for rebuild / update / check
 └── stow.sh                          # Dotfile management script
@@ -34,7 +32,7 @@ nixos/
 ## Host Configuration (Laptop)
 
 - **Desktop**: COSMIC (Wayland)
-- **Shell**: Zsh + Oh My Zsh (theme: `ys`, plugins: `git`, `tmux`, `docker`)
+- **Shell**: Zsh + Oh My Zsh (theme: `ys`, plugins: `git`, `docker`)
 - **Editor**: Neovim (LazyVim + custom config)
 - **Terminal**: Ghostty (Rose Pine theme, 70% opacity)
 - **Browser**: Brave
@@ -50,12 +48,10 @@ nixos/
 | `claude`  | Claude Code settings, skills + plugin marketplace |
 | `cosmic`  | COSMIC compositor settings (focus-follows-cursor off, so fullscreen holds) |
 | `factory` | Factory CLI: feature to reviewed PR with agent roles + dashboard (Go; install with `mise run install`, needs `~/.local/bin` on PATH) |
-| `ghostty` | Ghostty terminal config (theme, opacity) |
 | `mise`    | Tool versions: pi, claude-code, bun, deno, odin |
-| `pi`      | Pi coding agent + skills + task pipeline |
+| `pi`      | Pi coding agent + skills |
 | `rex`     | Rex terminal config (`init.lua` keybindings) |
-| `tmux`    | Tmux config (vi mode, auto-rename, extended keys) |
-| `zsh`     | Shell rc, aliases (git, docker, mise, tmux), utilities |
+| `zsh`     | Shell rc, aliases (git, docker, mise), utilities |
 
 ## Usage
 
@@ -99,7 +95,7 @@ GUI apps are Homebrew casks; CLI tooling and Nerd Fonts come from nixpkgs.
 ./stow.sh stow
 
 # Stow specific packages
-./stow.sh stow zsh tmux ghostty
+./stow.sh stow zsh rex
 
 # Restow (update symlinks)
 ./stow.sh restow
@@ -129,6 +125,6 @@ The `.utils.sh` file provides helper functions:
 
 - `mcd dir` — mkdir + cd
 - `ak process` — kill a process by name
-- `workon dir` — cd to directory, init git if needed, trust mise, open tmux window
+- `workon dir` — cd to directory, init git if needed, trust mise, open a rex tab
 - `mug branch` — merge upstream changes
 - `rug branch` — rebase upstream changes

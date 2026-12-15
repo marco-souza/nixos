@@ -1,6 +1,6 @@
 ---
 name: catch-up
-description: Use when the user gives one or more links (articles, docs, repos, PRs, threads) and wants to be brought up to speed, e.g. /catch-up <urls>, "catch me up on this", "what's in these links", "summarize and dig deeper".
+description: Use when the user gives one or more links (articles, docs, repos, PRs, threads) and wants to be brought up to speed, e.g. "catch-up <urls>", "catch me up on this", "what's in these links", "summarize and dig deeper".
 ---
 
 # Catch-up

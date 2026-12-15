@@ -3,3 +3,7 @@
 
 # Ignore auth tokens
 .pi/agent/auth.json
+
+# Runtime caches pi writes itself
+.pi/agent/models-store.json
+.pi/agent/bin/

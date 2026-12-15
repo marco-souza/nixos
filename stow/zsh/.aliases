@@ -43,10 +43,9 @@ alias mk="make"
 ################
 alias dk="docker"
 alias dc="docker-compose"
-alias dm="docker-machine"
 alias ds="docker stack"
 alias dsd="docker stack deploy"
-alias dsd="docker stack remove"
+alias dsr="docker stack remove"
 alias dkps="docker container ps"
 
 # Text Editors
@@ -54,30 +53,8 @@ alias dkps="docker container ps"
 alias vim="nvim"
 alias v="nvim"
 
-# Git Editors
-################
-alias g="git"
-alias ga="git add"
-alias gb="git branch"
-alias gc="git commit"
-alias gd="git diff"
-alias gl="git pull"
-alias gp="git push"
-alias gst="git status"
-alias gco="git checkout"
-
-# Tmux Editors
-################
-alias t="tmux"
-alias tt="tmux a"
-alias ta="tmux attach-session -t"
-alias tl="tmux list-session"
-alias tnw="tmux new-window"
-alias tns="tmux new-session"
-
 # Custom
 ################
-alias notes="tnw -c ~/w/marco-souza/notes/ nvim"
-alias dotfiles="tnw -c ~/w/marco-souza/dotfiles/ nvim"
-alias ev="tnw -c ~/.config/nvim/ nvim"
+alias notes="rex window new notes -c ~/w/marco-souza/notes/ -- nvim"
+alias ev="rex window new nvim -c ~/.config/nvim/ -- nvim"
 alias wo="workon"

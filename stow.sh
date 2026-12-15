@@ -9,9 +9,9 @@
 #   ./stow.sh adopt [packages...]    # Adopt existing configs into stow
 #
 # Examples:
-#   ./stow.sh stow zsh tmux          # Stow only zsh and tmux
+#   ./stow.sh stow zsh rex           # Stow only zsh and rex
 #   ./stow.sh restow                 # Restow all packages
-#   ./stow.sh delete ghostty         # Remove ghostty symlinks
+#   ./stow.sh delete rex             # Remove rex symlinks
 #   ./stow.sh adopt                  # Pull current home configs into stow
 
 set -euo pipefail

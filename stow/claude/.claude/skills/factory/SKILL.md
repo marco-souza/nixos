@@ -38,18 +38,19 @@ or `✗` are warnings and errors: always pass them on, word for word.
 `factory answer` prints the next. **You relay: the user answers here, in this
 chat, and never opens another session.** Never tell them to attach to anything.
 
-1. Run `factory new` (or `factory answer`) with Bash in the background
-   (`run_in_background: true`): a turn is a model run and takes 1 to 12
-   minutes. You are told when it ends. While it runs it prints a heartbeat
-   every 30 s (`… <job>: requirements running 2m30s, last: <tool>`); when the
-   user asks, read the latest one from its output and pass it on.
+1. Run `factory new` (or `factory answer`) in the background if your Bash tool
+   can (Claude: `run_in_background: true`, you are told when it ends);
+   otherwise with a 15 minute timeout. A turn is a model run and takes 1 to 12
+   minutes. While it runs it prints a heartbeat every 30 s
+   (`… <job>: requirements running 2m30s, last: <tool>`); when the user asks,
+   read the latest one from its output and pass it on.
 2. The output ends with `QUESTION for <job>:` and a question (`Why:` and
    numbered `Options:`). First print the whole question in the chat, word for
-   word, with its `Why:` and options: the dialog has room only for short
-   labels, and the user must see the full text, above all a playback. Then ask
-   it with AskUserQuestion: a short form of the question, a header of 12
-   characters at most, its options as the choices (recommended first). Send the chosen option's full text from the
-   question, or the user's own words if they pick Other.
+   word, with its `Why:` and options. Never shorten it, above all a playback.
+   If you have AskUserQuestion, then ask it there: a short form of the
+   question, a header of 12 characters at most, its options as the choices
+   (recommended first). Otherwise wait for the user's reply. Send the chosen
+   option's full text from the question, or the user's own words.
 3. Run `factory answer <job> -- "<answer>"` the same way. Repeat from step 2
    until the output says `requirements written`.
 4. Tell the user the job id and that you'll report when it needs them

@@ -21,7 +21,6 @@
     wget
     curl
     ripgrep
-    tmux
     lazygit
     zenity # GTK dialogs (e.g. Brave's profile-in-use prompt)
 
@@ -36,8 +35,6 @@
     gcc # C compiler (needed for some plugins)
     go # Go language (needed for some plugins)
     nodejs # JavaScript runtime
-    bun # Better-JavaScript runtime
-    deno # Best-JavaScript runtime
 
     # Fonts (recommended for status line icons)
     nerd-fonts.jetbrains-mono

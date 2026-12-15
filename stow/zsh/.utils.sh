@@ -13,7 +13,7 @@ ak() {
   kill -9 "$id"
 }
 
-# Workon (tmux)
+# Workon (rex)
 workon() {
   destination=$1
 
@@ -27,7 +27,7 @@ workon() {
 
   mise trust "$destination"
 
-  tmux neww -c "$destination"
+  rex window new "$(basename "$destination")" -c "$destination"
 }
 
 # Git
@@ -41,5 +41,19 @@ rug() {
 
 # Homelab functions
 lab() {
-  ssh -t marco@"${1:-homelab}" 'tmux new -A -s lab-session'
+  ssh marco@"${1:-homelab}"
+}
+
+# rex work on
+rwo() {
+  rex window new --focus -c "$1" -- "${2:-zsh}"
+}
+
+# rex new session
+# @params/2 marco ./w/my/project
+rns() {
+  local session_id
+
+  session_id=$(rex session new "$1" -c "$2" --window "${3:-zsh}" -- "${3:-zsh}") || return
+  rex window focus 1 -s "$session_id"
 }
