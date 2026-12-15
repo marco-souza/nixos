@@ -28,7 +28,9 @@ func MakeDeps(repo string, inline bool) (deps.Deps, error) {
 		return deps.Deps{}, fmt.Errorf("find the factory binary: %w", err)
 	}
 	exec := proc.RealRunner{}
-	var spawner proc.Spawner = proc.ProcessSpawner{Repo: repo, Self: self}
+	process := proc.ProcessSpawner{Repo: repo, Self: self}
+	// Each call goes to the spawner stored in the job.
+	var spawner proc.Spawner = proc.JobSpawner{Repo: repo, Process: process, Rex: proc.RexSpawner{Repo: repo, Self: self, Exec: exec}}
 	if inline {
 		spawner = proc.InlineSpawner{Exec: exec, Self: self}
 	}

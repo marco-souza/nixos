@@ -62,6 +62,13 @@ func testMain(m *testing.M) int {
 			return 1
 		}
 	}
+	// bins.Dir holds fakerex as `rex`. Without FAKEREX_DIR it exits 2, so
+	// `rex whoami` fails and `auto` picks the process spawner: a test never
+	// reaches the user's real rex. Only the rex test sets it.
+	if err := os.Unsetenv("FAKEREX_DIR"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
 	if err := os.Setenv("PATH", bins.Dir+string(os.PathListSeparator)+stubs+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -103,6 +110,9 @@ type options struct {
 	heartbeat int // ms
 	// noGrill stops after `factory new`: the question is pending.
 	noGrill bool
+	// rexDir runs the job's agents in fakerex blocks, with its state in this
+	// folder, on the real clock: the agents run in the background.
+	rexDir string
 }
 
 // world is one test's repo, deps and records.
@@ -113,9 +123,13 @@ type world struct {
 	ghDir   string
 	hookLog string
 	deps    deps.Deps
-	id      string
-	paths   job.Paths
-	asked   string
+	// inline is deps with the inline spawner, for the calls that restart the
+	// driver. It is w.deps unless the job's agents run in rex.
+	inline deps.Deps
+	rex    bool
+	id     string
+	paths  job.Paths
+	asked  string
 
 	mu        sync.Mutex
 	notes     []string
@@ -156,7 +170,11 @@ func setup(t *testing.T, scenario testkit.Scenario, o options) *world {
 	scenarioFile := filepath.Join(w.root, "scenario.json")
 	must(t, scenario.Write(scenarioFile))
 
-	exec := envRunner{env: map[string]string{"FAKE_GH_DIR": w.ghDir}}
+	env := map[string]string{"FAKE_GH_DIR": w.ghDir}
+	if o.rexDir != "" {
+		env["FAKEREX_DIR"] = o.rexDir
+	}
+	exec := envRunner{env: env}
 	clock := testkit.NewFakeClock()
 	w.deps = deps.Deps{
 		Exec:    exec,
@@ -187,11 +205,36 @@ func setup(t *testing.T, scenario testkit.Scenario, o options) *world {
 		}
 	}
 	w.deps.Heartbeat = time.Duration(o.heartbeat) * time.Millisecond
+	// The grill and the driver restarts stay inline, as `factory new` runs
+	// them in the user's terminal; only the driver's agents go to rex.
+	if o.rexDir != "" {
+		w.inline, w.rex = w.deps, true
+		w.deps.Spawner = proc.JobSpawner{
+			Repo:    r.Repo,
+			Process: proc.ProcessSpawner{Repo: r.Repo, Self: bins.Factory},
+			Rex:     proc.RexSpawner{Repo: r.Repo, Self: bins.Factory, Exec: exec},
+		}
+		// The agents finish on their own clock.
+		w.deps.Now = time.Now
+		w.deps.Sleep = func(ctx context.Context, _ time.Duration) error {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(5 * time.Millisecond):
+				return nil
+			}
+		}
+		t.Cleanup(func() {
+			if sid, err := os.ReadFile(w.paths.RexSession()); err == nil {
+				_, _ = exec.Run(context.Background(), []string{"rex", "kill", strings.TrimSpace(string(sid))}, proc.Opts{})
+			}
+		})
+	}
 	if o.before != nil {
 		o.before(t, r.Repo)
 	}
 
-	reply, err := app.New(t.Context(), r.Repo, "Add rate limiting", o.new, w.deps, w.deps)
+	reply, err := app.New(t.Context(), r.Repo, "Add rate limiting", o.new, w.in(), w.in())
 	if o.realAgents {
 		// The grill agent is the stub: it must fail, and say so.
 		if err == nil {
@@ -209,6 +252,14 @@ func setup(t *testing.T, scenario testkit.Scenario, o options) *world {
 	return w
 }
 
+// in is the deps for calls that run in the user's terminal.
+func (w *world) in() deps.Deps {
+	if w.rex {
+		return w.inline
+	}
+	return w.deps
+}
+
 func onlyJob(t *testing.T, repo string) string {
 	t.Helper()
 	jobs := job.List(repo)
@@ -220,7 +271,7 @@ func onlyJob(t *testing.T, repo string) string {
 
 func (w *world) answer(text string) app.Reply {
 	w.t.Helper()
-	reply, err := app.Answer(w.t.Context(), w.repo.Repo, w.id, &text, w.deps, w.deps)
+	reply, err := app.Answer(w.t.Context(), w.repo.Repo, w.id, &text, w.in(), w.in())
 	must(w.t, err)
 	return reply
 }
@@ -241,7 +292,7 @@ func (w *world) load() job.Job {
 
 func (w *world) approve() {
 	w.t.Helper()
-	_, err := app.Approve(w.t.Context(), w.repo.Repo, w.id, w.deps)
+	_, err := app.Approve(w.t.Context(), w.repo.Repo, w.id, w.in())
 	must(w.t, err)
 }
 
@@ -379,6 +430,8 @@ func TestE2E(t *testing.T) {
 		eq(t, "cycle", j.Cycle, 1)
 		eq(t, "trip", j.Trip, 1)
 		eq(t, "running", len(j.Running), 0)
+		// `auto` with no rex server is the process spawner: tests never touch a real rex.
+		eq(t, "spawner", j.Spawner, "process")
 		eqSlice(t, "notes", w.notes, []string{"Review the PR: " + pr})
 
 		w.approve()
@@ -821,4 +874,40 @@ func lineWith(text, sub string) string {
 		}
 	}
 	return ""
+}
+
+// A job with "spawner": "rex" runs its agents in fakerex blocks and ends where
+// its process twin does.
+func TestRexSpawnerEndToEnd(t *testing.T) {
+	end := func(w *world) job.Job {
+		t.Helper()
+		eq(t, "run", w.run(), driver.Waiting)
+		w.approve()
+		eq(t, "run after approve", w.run(), driver.Done)
+		return w.load()
+	}
+	twin := end(setup(t, nil, options{config: map[string]any{"spawner": "process"}}))
+
+	dir := t.TempDir()
+	w := setup(t, nil, options{config: map[string]any{"spawner": "rex"}, rexDir: dir})
+	got := end(w)
+
+	eq(t, "twin spawner", twin.Spawner, "process")
+	eq(t, "spawner", got.Spawner, "rex")
+	eq(t, "stage", got.Stage, twin.Stage)
+	eq(t, "cycle", got.Cycle, twin.Cycle)
+	eq(t, "trip", got.Trip, twin.Trip)
+	eq(t, "pr", got.PR, twin.PR)
+	eq(t, "running", len(got.Running), 0)
+
+	data, err := os.ReadFile(filepath.Join(dir, "calls.log"))
+	must(t, err)
+	calls := string(data)
+	contains(t, "rex calls", calls, "whoami")
+	contains(t, "rex calls", calls, "new factory-"+w.id)
+	for _, role := range []string{"planner", "builder-", "validator-", "build-judge"} {
+		contains(t, "rex calls", calls, "window new -s session-1 "+role)
+	}
+	// Agents run in blocks, and a finished one is closed.
+	contains(t, "rex calls", calls, "block close")
 }

@@ -70,6 +70,12 @@ func create(ctx context.Context, repo, feature string, o NewOptions, d deps.Deps
 	if err := d.Git.EnsureExcluded(ctx); err != nil {
 		return job.Job{}, err
 	}
+	// Once per job: a later change of config or of rex never moves a running job.
+	kind, err := chooseSpawner(ctx, cfg.Spawner, d.Exec)
+	if err != nil {
+		return job.Job{}, err
+	}
+	d.Log(Ok("spawner " + kind))
 
 	base, err := baseFor(ctx, o, cfg.Base, d)
 	if err != nil {
@@ -89,6 +95,7 @@ func create(ctx context.Context, repo, feature string, o NewOptions, d deps.Deps
 		return job.Job{}, err
 	}
 	j := job.New(job.NewArgs{ID: id, Branch: branch, Base: base, Feature: what, Repo: repo, Harness: h, Slot: job.NextSlot(repo), Now: d.Now()})
+	j.Spawner = kind
 	if err := job.Save(paths.JobFile, &j, d.Now()); err != nil {
 		return job.Job{}, err
 	}
