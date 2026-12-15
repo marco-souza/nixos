@@ -24,8 +24,18 @@ mac: ## macOS (nix-darwin)
 update: ## Bump all flake inputs (commit flake.lock afterwards)
 	$(NIX) flake update
 
-check: ## Evaluate all configurations
-	$(NIX) flake check --no-build
+check: ## Validate the whole repo; skips a step when its tool is missing
+	bash -n stow.sh
+	for f in stow/zsh/.zshrc stow/zsh/.aliases stow/zsh/.utils.sh; do zsh -n $$f || exit 1; done
+	git ls-files -z '*.json' | xargs -0 -n1 jq empty
+	@command -v claude >/dev/null || { echo "! skip plugin validate: no claude"; exit 0; }; \
+	  claude plugin validate stow/claude/.claude/plugins/marco-plugins
+	@command -v mise >/dev/null || { echo "! skip factory check: no mise"; exit 0; }; \
+	  cd stow/factory/.local/share/factory && mise run check
+	@command -v nix >/dev/null || { echo "! skip nix evals and fmt: no nix"; exit 0; }; \
+	  $(NIX) flake check --no-build && \
+	  $(NIX) eval --raw .#darwinConfigurations.macos.system.drvPath >/dev/null && \
+	  $(NIX) fmt -- --check $$(git ls-files '*.nix' ':!:**/hardware-configuration.nix')
 
 hardware: ## Copy this machine's generated hardware config into hosts/<hostname>
 	cp /etc/nixos/hardware-configuration.nix hosts/$$(hostname)/

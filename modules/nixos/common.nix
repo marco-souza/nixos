@@ -139,7 +139,7 @@
     fi
 
     # Stow files
-    cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh pi mise factory rex
+    cd ~/w/marco-souza/nixos/ && sh stow.sh stow # every package in stow/
 
     # Wakatime
 

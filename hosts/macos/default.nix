@@ -115,7 +115,7 @@
     fi
 
     if [ -d ~/w/marco-souza/nixos/ ]; then
-      cd ~/w/marco-souza/nixos/ && sh stow.sh stow zsh pi mise factory rex
+      cd ~/w/marco-souza/nixos/ && sh stow.sh stow # every package in stow/
     fi
     USERSETUP
   '';

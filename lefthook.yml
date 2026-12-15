@@ -1,3 +1,4 @@
+# Fast, staged-file checks on commit; the whole repo (`make check`) on push.
 pre-commit:
   jobs:
     - name: factory fmt
@@ -12,7 +13,5 @@ pre-commit:
 
 pre-push:
   jobs:
-    - name: factory test
-      root: stow/factory/.local/share/factory/
-      glob: "*.go"
-      run: go test -race ./...
+    - name: make check
+      run: make check

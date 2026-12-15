@@ -3,14 +3,9 @@ mcd() {
   cd "$1" || exit
 }
 
-# kill
-tid() {
-  pgrep -axi "$1" | grep -v 0:00.00 | awk '{ print $1 }' | uniq
-}
-
+# kill by name
 ak() {
-  id=$(tid "$1")
-  kill -9 "$id"
+  pkill -9 -ix "$1"
 }
 
 # Workon (rex)
@@ -42,11 +37,6 @@ rug() {
 # Homelab functions
 lab() {
   ssh marco@"${1:-homelab}"
-}
-
-# rex work on
-rwo() {
-  rex window new --focus -c "$1" -- "${2:-zsh}"
 }
 
 # rex new session

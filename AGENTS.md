@@ -53,27 +53,18 @@ installs hooks on its own.
 
 Flakes only see files git tracks: `git add` new files before evaluating.
 
-Run what applies to the files you changed, from the checkout or worktree root:
+Run `make check` from the checkout or worktree root. It checks the whole repo:
+`stow.sh` and zsh syntax, every tracked JSON file, the `marco-plugins`
+marketplace, the factory (`mise run check`: tidy, fmt, vet, lint,
+`go test -race`), `nix flake check`, the macOS eval and `nix fmt`. A step whose
+tool is missing (`nix`, `claude`, `mise`) prints `! skip …` instead of failing;
+say so when you report. It takes about a minute plus 30 s per nix eval, and
+lefthook runs it on push.
 
-| Changed                       | Command                                                                 |
-| ----------------------------- | ----------------------------------------------------------------------- |
-| any `.nix`                    | `nix eval --raw .#nixosConfigurations.laptop.config.system.build.toplevel.drvPath` |
-| `modules/shared`, `hosts/macos` | `nix eval --raw .#darwinConfigurations.macos.system.drvPath`          |
-| any `.nix`                    | `nix fmt -- --check <files>` (nixpkgs-fmt; drop `--check` to fix)       |
-| `stow.sh`                     | `bash -n stow.sh`                                                        |
-| `stow/zsh/*`                  | `zsh -n <file>` (zsh syntax, so `bash -n` fails on it)                  |
-| `stow/factory/`               | `mise run check` in `stow/factory/.local/share/factory` (tidy, fmt, vet, lint, `go test -race`) |
-| skills, agents, markdown      | No tooling. Reread the file and check its links, paths and names         |
+Skills, agents and markdown have no tooling: reread the file and check its
+links, paths and names.
 
-Add `--extra-experimental-features 'nix-command flakes'` to `nix` if flakes
-aren't enabled. Each eval takes about 30 s.
-
-Known failures on `main`, not caused by your change:
-
-- `make check` (`nix flake check`) fails, because
-  `hosts/homelab/hardware-configuration.nix` is a placeholder that throws until
-  it is replaced on that machine. Use the per-host evals above.
-- None for `stow/factory`: `mise run check` passes.
+Known failures on `main`: none.
 
 There is no dev server. The one web UI is the factory dashboard
 (`stow/factory/.local/share/factory/internal/dashboard/`), served on

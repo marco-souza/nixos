@@ -17,10 +17,7 @@
     "chrome-relay@marco-plugins": true,
     "frontend-design@anthropic-plugin-directory": true,
     "superpowers@anthropic-plugin-directory": true,
-    "code-review-anthropics@anthropic-plugin-directory": true,
     "skill-creator@anthropic-plugin-directory": true,
-    "playwright@anthropic-plugin-directory": true,
-    "mattpocock-skills@claude-plugins-official": true,
     "levels-fyi@levels-fyi": true,
     "typescript-lsp@claude-plugins-official": true
   },

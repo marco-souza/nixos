@@ -62,7 +62,7 @@ so `nixos-rebuild` picks the right config automatically.
 make switch          # sudo nixos-rebuild switch --flake .
 make diff            # build and show what would change vs the running system
 make update          # bump flake.lock (commit it afterwards)
-make check           # evaluate every configuration
+make check           # validate the whole repo (also runs on push)
 make mac             # macOS: darwin-rebuild switch --flake .
 ```
 
