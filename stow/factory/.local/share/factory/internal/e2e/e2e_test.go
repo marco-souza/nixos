@@ -915,3 +915,29 @@ func TestRexSpawnerEndToEnd(t *testing.T) {
 	// Agents run in blocks, and a finished one is closed.
 	contains(t, "rex calls", calls, "block close")
 }
+
+// An agent asks a subagent with `factory spawn helper`, gets its answer and
+// the job still ends in human review. The helper runs through the real
+// command line, so a fake `claude` on PATH stands in for it here.
+func TestSubagent(t *testing.T) {
+	w := setup(t, testkit.Scenario{"spawn": {"tech-discoverer"}}, options{})
+	fake := t.TempDir()
+	// claude -p <task> --append-system-prompt-file <run>/<base>.system.md ...
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  [ \"$1\" = --append-system-prompt-file ] && sys=$2\n  shift\ndone\n" +
+		"exec " + proc.Shq(bins.FakeAgent) + " helper \"${sys%.system.md}.task.md\" " + proc.Shq(filepath.Join(w.root, "scenario.json")) + "\n"
+	must(t, os.WriteFile(filepath.Join(fake, "claude"), []byte(script), 0o700)) //nolint:gosec // a script must be executable
+	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	eq(t, "run", w.run(), driver.Waiting)
+	stateIs(t, w.load(), job.StageHumanReview, job.WaitHumanReview)
+
+	const child = "tech-discoverer.helper-1"
+	rec, err := job.LoadAgentRecord(w.paths.AgentRecord(child))
+	must(t, err)
+	eq(t, "child's parent", rec.Parent, "tech-discoverer")
+	eq(t, "child's role", rec.Role, "helper")
+	doc, err := os.ReadFile(w.paths.Doc("tech-discovery"))
+	must(t, err)
+	contains(t, "tech discovery", string(doc), "Answer to: Where is the router?")
+	contains(t, "activity", strings.Join(w.activity(), "\n"), "spawn "+child+" (claude)")
+}

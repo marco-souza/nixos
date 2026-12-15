@@ -10,7 +10,8 @@ import (
 // Scenario is what the fake agents answer: verdicts per role, one per visit
 // (`"build-judge": ["CHANGES", "APPROVE"]`). A role without one, or past its
 // last, gives its passing verdict. A few keys are settings, not verdicts:
-// `deliverable`, `access`, `sleepMs` and `noCommit`.
+// `deliverable`, `access`, `sleepMs`, `noCommit` and `spawn` (the role that
+// asks a helper subagent).
 type Scenario map[string][]string
 
 // Write saves the scenario as JSON.

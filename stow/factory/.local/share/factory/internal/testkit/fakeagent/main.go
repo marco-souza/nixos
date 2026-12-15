@@ -5,8 +5,9 @@
 //
 // It reads the task prompt the driver wrote and writes a canned valid output
 // for the role at its `Output:` path. Builders also commit a file in the
-// worktree; validators write proof files in the job folder. The scenario is
-// described in testkit.Scenario.
+// worktree; validators write proof files in the job folder. The role named
+// by the scenario's `spawn` setting first asks a helper with `factory spawn`
+// and adds its answer. The scenario is described in testkit.Scenario.
 package main
 
 import (
@@ -88,11 +89,31 @@ func run(role, taskFile, scenarioFile string) error {
 	if err != nil {
 		return err
 	}
+	if a.sc.Setting("spawn") == role {
+		answer, err := askHelper("Where is the router?")
+		if err != nil {
+			return err
+		}
+		text += "\n" + answer
+	}
 	if err := os.WriteFile(output, []byte(text), 0o600); err != nil {
 		return err
 	}
 	fmt.Printf("fake %s: wrote %s\n", role, output)
 	return nil
+}
+
+// askHelper runs `factory spawn helper` as an agent would, with the factory
+// on PATH and the agent's FACTORY_* variables, and returns its answer.
+func askHelper(question string) (string, error) {
+	cmd := exec.Command("factory", "spawn", "helper", "--", question) //nolint:noctx // a short-lived test helper
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("factory spawn: %w\n%s", err, stderr.String())
+	}
+	return string(out), nil
 }
 
 // resumed is the Output file in the task of a resumed agent.
@@ -152,6 +173,9 @@ func (a *agent) content(output string) (string, error) {
 		return "STATUS: READY\n\nNo conflicts left.\n", nil
 	case role == "summarizer":
 		return "# Add rate limiting\n\nLimits requests per client.\n", nil
+	case role == "helper":
+		question, _ := a.field("Assignment")
+		return "Answer to: " + question + "\n\nEvidence: src/router.go:1\n", nil
 	}
 	return "", fmt.Errorf("unknown role %s", role)
 }

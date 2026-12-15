@@ -162,3 +162,14 @@ func TestAttachIsWired(t *testing.T) {
 		t.Fatalf("attach without a job: code %d", code)
 	}
 }
+
+func TestSpawnOutsideAnAgent(t *testing.T) {
+	r := testkit.TempRepo(t)
+	for _, k := range []string{"FACTORY_REPO", "FACTORY_JOB", "FACTORY_WINDOW"} {
+		t.Setenv(k, "")
+	}
+	code, out, errOut := factory(t, r.Repo, "spawn", "helper", "--", "Where is the router?")
+	if code != 1 || out != "" || !strings.Contains(errOut, "factory: factory spawn runs inside a factory agent") {
+		t.Fatalf("spawn: code %d, out %q, err %q", code, out, errOut)
+	}
+}

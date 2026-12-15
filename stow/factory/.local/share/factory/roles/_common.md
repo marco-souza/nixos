@@ -75,6 +75,15 @@ review is `git diff origin/<base>...HEAD` (fetch first).
   answers questions. Don't stop to ask. Decide what is yours to decide, and put
   the rest in your Output file where your role says.
 
+## Subagents
+
+For a question you can hand off (where something lives, what a command
+prints, what a doc says), run `factory spawn helper -- "<question>"` with
+Bash. For a separable piece of code work, spawn a builder instead:
+`factory spawn builder-<specialist> -- "<task>"`. The command blocks until
+the subagent is done and prints its answer; a failure exits non-zero with
+the reason. Run at most a few at once. Subagents can't spawn subagents.
+
 ## Never
 
 - Never push, open or edit a pull request, or change anything on the remote.
