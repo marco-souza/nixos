@@ -20,11 +20,15 @@ func newStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			d, err := depsFor(repo, false)
+			if err != nil {
+				return err
+			}
 			id := ""
 			if len(args) == 1 {
 				id = args[0]
 			}
-			out, err := app.Status(repo, id, asJSON, time.Now())
+			out, err := app.Status(repo, id, asJSON, time.Now(), d.Spawner)
 			if err != nil {
 				return err
 			}

@@ -5,6 +5,7 @@ package machine
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
@@ -25,6 +26,8 @@ type Outcome struct {
 	Stage job.Stage
 	// Done only.
 	Verdict        string
+	Circuit        job.Circuit
+	RouteReason    string
 	ReworkStep     job.Stage // tech-discovery or design; empty means design
 	HumanQuestions bool
 	ReasonFile     string
@@ -64,6 +67,9 @@ type Limits struct{ MaxTrips, MaxDiscoveryLoops int }
 // next maps a stage whose done always leads to the same next stage.
 var next = map[job.Stage]job.Stage{
 	job.StageRequirements:  job.StagePreflight,
+	job.StageGateway:       job.StageBuild,
+	job.StageLead:          job.StageBuild,
+	job.StageShortVerify:   job.StageFinalize,
 	job.StageReport:        job.StageHumanReview,
 	job.StageTechDiscovery: job.StageDesign,
 	job.StageDesign:        job.StageDiscoveryReview,
@@ -74,7 +80,7 @@ var next = map[job.Stage]job.Stage{
 	job.StageRebase:        job.StageQAWait,
 	job.StageQAWait:        job.StageValidation,
 	job.StageValidation:    job.StageValidationJudge,
-	job.StageFinalize:      job.StageDone,
+	job.StageFinalize:      job.StageHumanReview,
 }
 
 // waiting are the stages the driver stops at. requirements is one: the grill
@@ -111,18 +117,83 @@ func Apply(in job.Job, c Command, now time.Time) (job.Job, error) {
 
 func route(j *job.Job, o Outcome, lim Limits) error {
 	if o.Kind == OutcomeFailed {
-		needsHuman(j, job.WaitFailure, o.Stage)
+		resume := o.Stage
+		if o.Stage == job.StageShortVerify {
+			resume = job.StageBuild
+		}
+		needsHuman(j, job.WaitFailure, resume)
 		j.Reason = o.Reason
 		return nil
 	}
 	switch o.Stage {
+	case job.StageRequirements:
+		goTo(j, job.StagePreflight)
+		return nil
 	case job.StagePreflight:
-		if j.Deliverable == job.DeliverReport {
+		switch {
+		case j.Deliverable == job.DeliverReport:
 			goTo(j, job.StageReport)
-		} else {
+		case j.AfterRequirements != "":
+			stage := j.AfterRequirements
+			j.AfterRequirements = ""
+			goTo(j, stage)
+		case j.Circuit == job.CircuitPending:
+			goTo(j, job.StageGateway)
+		default:
 			goTo(j, job.StageTechDiscovery)
 		}
 		return nil
+	case job.StageGateway:
+		if (o.Circuit != job.CircuitShort && o.Circuit != job.CircuitLong) || (j.Circuit == job.CircuitLong && o.Circuit == job.CircuitShort) {
+			unexpected(j, o)
+			return nil
+		}
+		j.Circuit, j.CircuitReason = o.Circuit, o.RouteReason
+		if o.Circuit == job.CircuitShort {
+			goTo(j, job.StageBuild)
+			newTrip(j, j.Cycle, 1)
+		} else {
+			goTo(j, job.StageLead)
+		}
+		return nil
+	case job.StageShortVerify:
+		setReady(j, true)
+	case job.StageLead:
+		if o.HumanQuestions {
+			j.QuestionsFile = o.QuestionsFile
+			j.AfterRequirements = job.StageLead
+			goTo(j, job.StageRequirements)
+			return nil
+		}
+		goTo(j, job.StageBuild)
+		j.Planned = true
+		if j.Trip == 0 {
+			newTrip(j, j.Cycle, 1)
+		}
+		return nil
+	case job.StageBuild:
+		if j.Circuit == job.CircuitShort {
+			if o.Verdict == "PROMOTE" {
+				promote(j, o)
+				return nil
+			}
+			if o.Verdict != "READY" {
+				unexpected(j, o)
+				return nil
+			}
+			goTo(j, job.StageShortVerify)
+			return nil
+		}
+		if o.Verdict == "REPLAN" {
+			if o.ReasonFile == "" {
+				unexpected(j, o)
+				return nil
+			}
+			j.ReasonFile = o.ReasonFile
+			j.Planned = false
+			goTo(j, job.StageLead)
+			return nil
+		}
 	case job.StageDesign:
 		if o.HumanQuestions {
 			j.QuestionsFile = o.QuestionsFile
@@ -142,6 +213,13 @@ func route(j *job.Job, o Outcome, lim Limits) error {
 	case job.StageValidationJudge:
 		validationJudge(j, o, lim)
 		return nil
+	case job.StageFinalize:
+		if j.Circuit == "" {
+			goTo(j, job.StageDone)
+		} else {
+			goTo(j, job.StageHumanReview)
+		}
+		return nil
 	}
 	to, ok := next[o.Stage]
 	if !ok {
@@ -149,6 +227,19 @@ func route(j *job.Job, o Outcome, lim Limits) error {
 	}
 	goTo(j, to)
 	return nil
+}
+
+func promote(j *job.Job, o Outcome) {
+	reason := strings.Join(strings.Fields(o.Reason), " ")
+	if reason == "" {
+		reason = "implementation revealed greater complexity or risk"
+	}
+	j.Circuit = job.CircuitLong
+	j.CircuitReason = "Promoted from short: " + reason
+	if j.Trip == 0 {
+		newTrip(j, j.Cycle, 1)
+	}
+	goTo(j, job.StageLead)
 }
 
 func discoveryReview(j *job.Job, o Outcome, lim Limits) {
@@ -192,7 +283,12 @@ func validationJudge(j *job.Job, o Outcome, lim Limits) {
 	recordVerdict(j, func(t *job.TripRecord) { t.ValidationJudge = o.Verdict })
 	switch o.Verdict {
 	case "PASS":
-		goTo(j, job.StageHumanReview)
+		if j.Circuit == "" {
+			goTo(j, job.StageHumanReview)
+		} else {
+			goTo(j, job.StageFinalize)
+			setReady(j, true)
+		}
 	case "FAIL":
 		nextTrip(j, o, lim)
 	case "ENV":
@@ -236,14 +332,18 @@ func nextTrip(j *job.Job, o Outcome, lim Limits) {
 	if o.ReasonFile != "" {
 		j.ReasonFile = o.ReasonFile
 	}
+	resume := job.StagePlanning
+	if j.Circuit == job.CircuitLong {
+		resume = job.StageLead
+	}
 	limit := lim.MaxTrips + j.ExtraTrips
 	if j.Trip >= limit {
-		needsHuman(j, job.WaitFailure, job.StagePlanning)
+		needsHuman(j, job.WaitFailure, resume)
 		j.CapHit = job.CapTrips
 		j.Reason = fmt.Sprintf("trip cap (%d) reached", limit)
 		return
 	}
-	goTo(j, job.StagePlanning)
+	goTo(j, resume)
 	j.HeldEscalation = false
 	newTrip(j, j.Cycle, j.Trip+1)
 }
@@ -263,13 +363,28 @@ func command(j *job.Job, c Command) error {
 	switch c.Kind {
 	case CmdApprove:
 		if stage == job.StageHumanReview {
-			goTo(j, job.StageFinalize)
+			if j.Deliverable != job.DeliverReport && j.Circuit != "" && (j.Ready == nil || !*j.Ready) {
+				return cmdErr("cannot approve %s before its PR is ready", id)
+			}
+			if j.Circuit == "" {
+				// Existing v3 jobs reached review before the old finalize gate.
+				goTo(j, job.StageFinalize)
+				setReady(j, true)
+			} else {
+				goTo(j, job.StageDone)
+			}
 			clearCap()
-			setReady(j, true)
 			return nil
 		}
 		if stage != job.StageNeedsHuman {
 			return cmdErr("nothing to approve: %s is in %s", id, stage)
+		}
+		if j.WaitingFor == job.WaitFailure && j.Circuit != "" {
+			goTo(j, job.StageDone)
+			clearCap()
+			setReady(j, false)
+			j.StoppedReason = reason
+			return nil
 		}
 		// Approving an escalation goes on as if the judge had approved.
 		if j.WaitingFor == job.WaitEscalation {
@@ -294,6 +409,7 @@ func command(j *job.Job, c Command) error {
 		j.Cycle = cycle
 		j.ReasonFile = c.File
 		j.QuestionsFile = ""
+		j.AfterRequirements = ""
 		j.FeedbackCount++
 		j.HeldEscalation = false
 		j.Ready = nil
@@ -303,6 +419,12 @@ func command(j *job.Job, c Command) error {
 		case j.Deliverable == job.DeliverReport:
 			goTo(j, job.StageReport)
 			j.Trip = 0
+		case j.Circuit == job.CircuitShort:
+			goTo(j, job.StageBuild)
+			newTrip(j, cycle, 1)
+		case j.Circuit == job.CircuitLong:
+			goTo(j, job.StageLead)
+			newTrip(j, cycle, 1)
 		case j.Planned:
 			goTo(j, job.StagePlanning)
 			newTrip(j, cycle, 1)
@@ -328,7 +450,11 @@ func command(j *job.Job, c Command) error {
 			goTo(j, job.StageQAWait)
 			j.EnvRetries = 0
 		case capHit == job.CapTrips:
-			goTo(j, job.StagePlanning)
+			resume := job.StagePlanning
+			if j.Circuit == job.CircuitLong {
+				resume = job.StageLead
+			}
+			goTo(j, resume)
 			j.ExtraTrips++
 			newTrip(j, j.Cycle, j.Trip+1)
 		case resume == "":

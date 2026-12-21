@@ -31,6 +31,7 @@ func TestOutputPath(t *testing.T) {
 	p := job.NewPaths("/r", "j1")
 	ok := map[Kind]OutputArgs{
 		Requirements:    {},
+		Gateway:         {},
 		TechDiscovery:   {},
 		Design:          {},
 		Spec:            {},
@@ -48,6 +49,7 @@ func TestOutputPath(t *testing.T) {
 	}
 	want := map[Kind]string{
 		Requirements:    "/r/.factory/jobs/j1/docs/requirements.md",
+		Gateway:         "/r/.factory/jobs/j1/docs/gateway.md",
 		TechDiscovery:   "/r/.factory/jobs/j1/docs/tech-discovery.md",
 		Design:          "/r/.factory/jobs/j1/docs/design.md",
 		Spec:            "/r/.factory/jobs/j1/docs/spec.md",
@@ -112,6 +114,7 @@ func TestParsePlan(t *testing.T) {
 	want := Plan{
 		Tasks:    []PlanTask{{"T1", "backend"}, {"T2", "frontend"}},
 		Run:      []string{"T1", "T2"},
+		Waves:    [][]string{{"T1"}, {"T2"}},
 		Lenses:   []string{"product", "code"},
 		Criteria: []int{1, 2},
 	}
@@ -120,6 +123,14 @@ func TestParsePlan(t *testing.T) {
 	}
 	if got := ParsePlan("nothing"); len(got.Tasks)+len(got.Run)+len(got.Lenses)+len(got.Criteria) != 0 {
 		t.Errorf("empty: %+v", got)
+	}
+}
+
+func TestParsePlanWaves(t *testing.T) {
+	text := strings.Replace(spec, "Run: T1, T2.", "Wave 1: T1, T2", 1)
+	got := ParsePlan(text)
+	if !reflect.DeepEqual(got.Waves, [][]string{{"T1", "T2"}}) || !reflect.DeepEqual(got.Run, []string{"T1", "T2"}) {
+		t.Fatalf("waves = %v, run = %v", got.Waves, got.Run)
 	}
 }
 
@@ -210,6 +221,48 @@ func TestHasHumanQuestions(t *testing.T) {
 	}
 }
 
+func TestParseRoute(t *testing.T) {
+	got, err := ParseRoute("ROUTE: SHORT\n\n## Reason\nOne bounded change.\n")
+	if err != nil || got != (RouteDecision{Circuit: job.CircuitShort, Reason: "One bounded change."}) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if _, err := ParseRoute("ROUTE: MAYBE\n\n## Reason\nunclear\n"); err == nil {
+		t.Fatal("invalid route accepted")
+	}
+}
+
+func TestRequiredChecks(t *testing.T) {
+	got := RequiredChecks("# Repo\n\n## Validation\n\nRun make check from the checkout root.\n")
+	if !reflect.DeepEqual(got, []string{"make check"}) {
+		t.Fatalf("required checks = %v", got)
+	}
+}
+
+func TestCheckShortBuild(t *testing.T) {
+	requirements := "## Requirements\n1. One.\n2. Two.\n"
+	valid := "## Acceptance evidence\n1. PASS: one\n2. PASS: two\n\n## Checks\n- PASS: make check\n"
+	if c := CheckShortBuild(requirements, valid); !c.OK {
+		t.Fatalf("complete evidence rejected: %+v", c)
+	}
+	if c := CheckShortBuild(requirements, valid, "make check"); !c.OK {
+		t.Fatalf("required check evidence rejected: %+v", c)
+	}
+	if c := CheckShortBuild(requirements, valid, "make lint"); c.OK || c.Problem != `missing PASS result for required check "make lint"` {
+		t.Fatalf("missing required check accepted: %+v", c)
+	}
+	for _, tc := range []struct{ name, text, want string }{
+		{"missing criterion", strings.Replace(valid, "2. PASS: two\n", "", 1), "missing PASS evidence for requirement 2"},
+		{"missing command", strings.Replace(valid, "## Checks\n- PASS: make check\n", "## Checks\n- FAIL: make check\n", 1), `missing a passing command under "## Checks"`},
+		{"missing section", "1. PASS: one\n", `missing "## Acceptance evidence"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if c := CheckShortBuild(requirements, tc.text); c.OK || c.Problem != tc.want {
+				t.Errorf("got %+v, want %q", c, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckOutput(t *testing.T) {
 	cfg := config.Defaults()
 	req := "# Title\n\nDeliverable: pr\n\n## Intent\n## Requirements\n## Decisions\n## Access\nNone.\n"
@@ -223,6 +276,8 @@ func TestCheckOutput(t *testing.T) {
 		problem string
 	}{
 		{"requirements ok", Requirements, req, true, "", ""},
+		{"gateway short", Gateway, "ROUTE: SHORT\n\n## Reason\nOne bounded change.\n", true, "", ""},
+		{"gateway missing reason", Gateway, "ROUTE: LONG\n", false, "", `missing or empty "## Reason"`},
 		{"requirements no title", Requirements, "Title\n", false, "", `first line must start with "# "`},
 		{"requirements missing heading", Requirements, "# T\n## Intent\n", false, "", `missing "## Requirements"`},
 		{"requirements heading with colon", Requirements, strings.Replace(req, "## Intent", "## Intent:", 1), true, "", ""},

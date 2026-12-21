@@ -30,12 +30,15 @@ type Step struct {
 var allSteps = []Step{
 	{job.StageRequirements, "requirements", "Discovery"},
 	{job.StagePreflight, "access check", "Discovery"},
+	{job.StageGateway, "route", "Discovery"},
+	{job.StageLead, "lead", "Discovery"},
 	{job.StageReport, "report", "Building"},
 	{job.StageTechDiscovery, "tech discovery", "Discovery"},
 	{job.StageDesign, "design", "Discovery"},
 	{job.StageDiscoveryReview, "AI review", "Discovery"},
 	{job.StagePlanning, "plan", "Building"},
 	{job.StageBuild, "build", "Building"},
+	{job.StageShortVerify, "checks", "Building"},
 	{job.StageReview, "review", "Building"},
 	{job.StageBuildJudge, "judge", "Building"},
 	{job.StageTestPlanning, "test plan", "Validation"},
@@ -47,18 +50,31 @@ var allSteps = []Step{
 	{job.StageFinalize, "ready", "Deploy"},
 }
 
-var reportStages = []job.Stage{job.StageRequirements, job.StagePreflight, job.StageReport, job.StageHumanReview, job.StageFinalize}
+var (
+	reportStages  = []job.Stage{job.StageRequirements, job.StagePreflight, job.StageReport, job.StageHumanReview, job.StageFinalize}
+	gatewayStages = []job.Stage{job.StageRequirements, job.StagePreflight, job.StageGateway}
+	shortStages   = []job.Stage{job.StageRequirements, job.StagePreflight, job.StageGateway, job.StageBuild, job.StageShortVerify, job.StageHumanReview, job.StageFinalize}
+	longStages    = []job.Stage{job.StageRequirements, job.StagePreflight, job.StageGateway, job.StageLead, job.StageBuild, job.StageReview, job.StageBuildJudge, job.StageTestPlanning, job.StageRebase, job.StageQAWait, job.StageValidation, job.StageValidationJudge, job.StageHumanReview, job.StageFinalize}
+)
 
-// Steps are the steps a job goes through: a report job skips the PR's
-// stages, a PR job the report.
+// Steps are the steps a job goes through, filtered for its circuit.
 func Steps(j job.Job) []Step {
-	report := j.Deliverable == job.DeliverReport
-	return slices.DeleteFunc(slices.Clone(allSteps), func(s Step) bool {
-		if report {
-			return !slices.Contains(reportStages, s.Stage)
-		}
-		return s.Stage == job.StageReport
-	})
+	var wanted []job.Stage
+	switch {
+	case j.Deliverable == job.DeliverReport:
+		wanted = reportStages
+	case j.Circuit == job.CircuitPending:
+		wanted = gatewayStages
+	case j.Circuit == job.CircuitShort:
+		wanted = shortStages
+	case j.Circuit == job.CircuitLong:
+		wanted = longStages
+	default:
+		return slices.DeleteFunc(slices.Clone(allSteps), func(s Step) bool {
+			return slices.Contains([]job.Stage{job.StageGateway, job.StageLead, job.StageShortVerify}, s.Stage) || s.Stage == job.StageReport
+		})
+	}
+	return slices.DeleteFunc(slices.Clone(allSteps), func(s Step) bool { return !slices.Contains(wanted, s.Stage) })
 }
 
 // groupsOf are the groups that have a step in steps, in order.
@@ -153,6 +169,18 @@ func mark(j job.Job, steps []Step, i int) string {
 // spans, not links, because the docs are never pushed.
 func RenderStatus(j job.Job, cfg config.Config, docs []string) string {
 	parts := []string{"**🏭 Factory**", "`" + j.ID + "`", fmt.Sprintf("cycle %d", j.Cycle)}
+	if j.Circuit == job.CircuitShort || j.Circuit == job.CircuitLong {
+		parts = append(parts, string(j.Circuit)+" circuit: "+j.CircuitReason)
+	}
+	if j.PendingFeedback > 0 {
+		parts = append(parts, fmt.Sprintf("%d feedback queued", j.PendingFeedback))
+	}
+	if j.StoppedReason != "" {
+		parts = append(parts, "stopped: "+Headline(j.StoppedReason))
+	}
+	if j.Stage == job.StageDone && j.PR != "" && j.Ready != nil && !*j.Ready {
+		parts = append(parts, "PR remains a draft")
+	}
 	if j.Trip > 0 {
 		parts = append(parts, fmt.Sprintf("trip %d/%d", j.Trip, cfg.MaxTrips+j.ExtraTrips))
 	}

@@ -89,6 +89,7 @@ func create(ctx context.Context, repo, feature string, o NewOptions, d deps.Deps
 		return job.Job{}, err
 	}
 	j := job.New(job.NewArgs{ID: id, Branch: branch, Base: base, Feature: what, Repo: repo, Harness: h, Slot: job.NextSlot(repo), Now: d.Now()})
+	j.Spawner = "rex"
 	if err := job.Save(paths.JobFile, &j, d.Now()); err != nil {
 		return job.Job{}, err
 	}

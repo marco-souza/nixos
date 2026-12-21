@@ -153,7 +153,7 @@ func proofSection(nameWithOwner, sha string, files []string) string {
 	return strings.Join(lines, "\n\n")
 }
 
-// openSection lists what is not clean about a PR that stays a draft.
+// openSection records why a legacy job approved after a failure remains draft.
 func openSection(j job.Job, gaps []int) string {
 	var items []string
 	if j.StoppedReason != "" {

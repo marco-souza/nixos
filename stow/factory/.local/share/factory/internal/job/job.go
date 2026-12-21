@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/config"
@@ -23,12 +24,15 @@ type Stage string
 const (
 	StageRequirements    Stage = "requirements"
 	StagePreflight       Stage = "preflight"
+	StageGateway         Stage = "gateway"
 	StageReport          Stage = "report"
+	StageLead            Stage = "lead"
 	StageTechDiscovery   Stage = "tech-discovery"
 	StageDesign          Stage = "design"
 	StageDiscoveryReview Stage = "discovery-review"
 	StagePlanning        Stage = "planning"
 	StageBuild           Stage = "build"
+	StageShortVerify     Stage = "short-verify"
 	StageReview          Stage = "review"
 	StageBuildJudge      Stage = "build-judge"
 	StageTestPlanning    Stage = "test-planning"
@@ -62,6 +66,16 @@ const (
 	CapTrips     CapHit = "trips"
 	CapDiscovery CapHit = "discovery"
 	CapEnv       CapHit = "env"
+)
+
+// Circuit is the PR workflow selected by the gateway.
+type Circuit string
+
+// The PR workflows. The zero value is legacy: use the existing long workflow.
+const (
+	CircuitPending Circuit = "pending"
+	CircuitShort   Circuit = "short"
+	CircuitLong    Circuit = "long"
 )
 
 // Deliverable is what the job delivers, decided in the grill.
@@ -104,6 +118,15 @@ type Job struct {
 	// Harness is fixed at `factory new`; every role of the job runs on it.
 	Harness     config.Harness `json:"harness"`
 	Deliverable Deliverable    `json:"deliverable,omitempty"`
+	Circuit     Circuit        `json:"circuit,omitempty"`
+	// CircuitReason is the gateway's persisted explanation, or the reason for promotion.
+	CircuitReason string `json:"circuitReason,omitempty"`
+	// AfterRequirements is the checkpoint to resume after a scope question in the lead.
+	AfterRequirements Stage `json:"afterRequirements,omitempty"`
+	// Spawner is the job's execution host. Empty on existing v3 jobs means process.
+	Spawner string `json:"spawner,omitempty"`
+	// Paused is derived from Rex when status is read; it is not persisted.
+	Paused bool `json:"-"`
 	// Decisions are the decision-<k>.md files from `factory unblock`; every
 	// later agent reads them.
 	Decisions           []string   `json:"decisions"`
@@ -132,16 +155,19 @@ type Job struct {
 	// HeldEscalation: the build judge escalated, and the job went on to
 	// validate so the human reviews once, with everything in. Its questions
 	// wait in QuestionsFile for human-review.
-	HeldEscalation bool              `json:"heldEscalation,omitempty"`
-	FeedbackCount  int               `json:"feedbackCount"`
-	Ready          *bool             `json:"ready"`
-	PR             string            `json:"pr,omitempty"`
-	QAURL          string            `json:"qaUrl,omitempty"`
-	Running        []string          `json:"running"`
-	Trips          []TripRecord      `json:"trips"`
-	Discovery      []DiscoveryRecord `json:"discovery"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	UpdatedAt      time.Time         `json:"updatedAt"`
+	HeldEscalation  bool              `json:"heldEscalation,omitempty"`
+	FeedbackCount   int               `json:"feedbackCount"`
+	ProofCycle      int               `json:"proofCycle,omitempty"`
+	PendingFeedback int               `json:"-"`
+	FeedbackQueued  bool              `json:"-"`
+	Ready           *bool             `json:"ready"`
+	PR              string            `json:"pr,omitempty"`
+	QAURL           string            `json:"qaUrl,omitempty"`
+	Running         []string          `json:"running"`
+	Trips           []TripRecord      `json:"trips"`
+	Discovery       []DiscoveryRecord `json:"discovery"`
+	CreatedAt       time.Time         `json:"createdAt"`
+	UpdatedAt       time.Time         `json:"updatedAt"`
 }
 
 // NewArgs are the inputs of New.
@@ -162,11 +188,13 @@ func New(a NewArgs) Job {
 		Branch:       a.Branch,
 		Base:         a.Base,
 		Harness:      a.Harness,
+		Circuit:      CircuitPending,
 		Decisions:    []string{},
 		Worktree:     NewPaths(a.Repo, a.ID).Worktree,
 		Slot:         a.Slot,
 		Stage:        StageRequirements,
 		Cycle:        1,
+		ProofCycle:   1,
 		WaitingFor:   WaitRequirements,
 		WaitingSince: &now,
 		Running:      []string{},
@@ -227,6 +255,16 @@ func Load(file string) (Job, error) {
 	}
 	if j.Discovery == nil {
 		j.Discovery = []DiscoveryRecord{}
+	}
+	if j.ProofCycle == 0 {
+		j.ProofCycle = j.Cycle // v3 jobs predating proof-cycle tracking
+	}
+	if queued, err := os.ReadDir(filepath.Join(filepath.Dir(file), "feedback-queue")); err == nil {
+		for _, entry := range queued {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
+				j.PendingFeedback++
+			}
+		}
 	}
 	return j, nil
 }

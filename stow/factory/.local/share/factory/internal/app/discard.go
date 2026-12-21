@@ -32,16 +32,46 @@ func Discard(ctx context.Context, repo, id string, d deps.Deps) (job.Job, error)
 		}
 		d.Log(Ok(name))
 	}
-	// The driver first: it would otherwise save over "discarded".
-	attempt("stop the driver and agents", func() error {
-		d.Spawner.Kill(id, "driver")
-		d.Spawner.KillAgents(id)
-		return nil
-	})
+	paths := job.NewPaths(repo, id)
+	// A Rex session must be confirmed closed before deleting worktrees: an
+	// unreachable server is not evidence that its workers stopped.
+	if cur.Spawner == "rex" {
+		if closer, ok := d.Spawner.(interface{ CloseJob(string) error }); ok {
+			if err := closer.CloseJob(id); err != nil {
+				return job.Job{}, fmt.Errorf("close Rex session before discarding: %w", err)
+			}
+			d.Log(Ok("close Rex job session"))
+		} else {
+			d.Spawner.Kill(id, "driver")
+			d.Spawner.KillAgents(id)
+		}
+	} else {
+		// The driver first: it would otherwise save over "discarded".
+		attempt("stop the driver and agents", func() error {
+			d.Spawner.Kill(id, "driver")
+			d.Spawner.KillAgents(id)
+			return nil
+		})
+	}
+	if cur.Spawner == "rex" {
+		if err := d.Git.RemoveWorktreesUnder(ctx, filepath.Join(paths.JobDir, "workers")); err != nil {
+			return job.Job{}, fmt.Errorf("remove worker worktrees before discarding: %w", err)
+		}
+	} else {
+		attempt("remove worker worktrees", func() error {
+			return d.Git.RemoveWorktreesUnder(ctx, filepath.Join(paths.JobDir, "workers"))
+		})
+	}
 	// The worktree before the branch: git can't delete a branch a worktree
 	// has checked out.
 	if _, err := os.Stat(cur.Worktree); err == nil {
-		attempt("remove worktree", func() error { return d.Git.RemoveWorktree(ctx, cur.Worktree) })
+		if cur.Spawner == "rex" {
+			if err := d.Git.RemoveWorktree(ctx, cur.Worktree); err != nil {
+				return job.Job{}, fmt.Errorf("remove job worktree before discarding: %w", err)
+			}
+		} else {
+			attempt("remove worktree", func() error { return d.Git.RemoveWorktree(ctx, cur.Worktree) })
+		}
 	}
 	if cur.PR != "" {
 		attempt("close PR "+ui.PRNumber(cur.PR), func() error { return d.GH.Close(ctx, cur.PR) })
@@ -54,7 +84,6 @@ func Discard(ctx context.Context, repo, id string, d deps.Deps) (job.Job, error)
 	if err != nil {
 		return job.Job{}, err
 	}
-	paths := job.NewPaths(repo, id)
 	to := filepath.Join(paths.FactoryDir, "archive", fmt.Sprintf("%s-%d", id, d.Now().UnixMilli()))
 	if err := os.MkdirAll(filepath.Dir(to), 0o750); err != nil {
 		return job.Job{}, err

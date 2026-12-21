@@ -28,7 +28,7 @@ const pollInterval = 2 * time.Second
 // a write during the current visit counts.
 var reused = []handoff.Kind{
 	handoff.Requirements, handoff.TechDiscovery, handoff.Design, handoff.Spec, handoff.TestPlan,
-	handoff.PR, handoff.Report,
+	handoff.Build, handoff.PR, handoff.Report,
 }
 
 // agentResult is what an agent's output came to.
@@ -48,6 +48,10 @@ type agentSpec struct {
 	Assignment string
 	Inputs     []string
 	Target     string
+	// Worktree overrides the job worktree for isolated parallel workers.
+	Worktree string
+	// Key distinguishes concurrent agents of the same role in run files and Rex windows.
+	Key string
 	// Check replaces the output's handoff check.
 	Check func(text string) handoff.Check
 	// NoResume spawns the agent even when a valid output is already there.
@@ -81,7 +85,7 @@ func (r *run) out(kind handoff.Kind, name string) string {
 func (r *run) visitFile() string { return filepath.Join(r.paths.RunDir, "visit") }
 
 func visitKey(j job.Job) string {
-	return fmt.Sprintf("%s cycle %d trip %d loop %d\n", j.Stage, j.Cycle, j.Trip, j.DiscoveryLoops)
+	return fmt.Sprintf("%s cycle %d trip %d loop %d decisions %d\n", j.Stage, j.Cycle, j.Trip, j.DiscoveryLoops, len(j.Decisions))
 }
 
 func (r *run) enterVisit() error {
@@ -250,12 +254,18 @@ func (r *run) stopStarted(first []*attempt) {
 		}
 	}
 	id := r.snapshot().ID
+	var stopped []string
 	for _, w := range windows {
 		r.deps.Spawner.Kill(id, w)
+		if r.deps.Spawner.IsAlive(id, w) {
+			r.note("could not confirm " + w + " stopped; it remains recorded")
+			continue
+		}
+		stopped = append(stopped, w)
 		r.note("stopped " + w + ": the rest of its group could not start")
 	}
 	_ = r.update(func(j *job.Job) {
-		j.Running = slices.DeleteFunc(j.Running, func(w string) bool { return slices.Contains(windows, w) })
+		j.Running = slices.DeleteFunc(j.Running, func(w string) bool { return slices.Contains(stopped, w) })
 	})
 }
 
@@ -287,16 +297,23 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 		return nil, err
 	}
 	paths := r.paths
+	if s.Worktree != "" {
+		j.Worktree = s.Worktree
+	}
+	key := s.Key
+	if key == "" {
+		key = s.Role
+	}
 	for _, d := range []string{paths.RunDir, paths.LogsDir, paths.DoneDir, filepath.Dir(s.Output)} {
 		if err := os.MkdirAll(d, 0o750); err != nil {
 			return nil, err
 		}
 	}
-	n, err := nextAttempt(paths.RunDir, s.Role)
+	n, err := nextAttempt(paths.RunDir, key)
 	if err != nil {
 		return nil, err
 	}
-	base := filepath.Join(paths.RunDir, s.Role+"-"+strconv.Itoa(n))
+	base := filepath.Join(paths.RunDir, key+"-"+strconv.Itoa(n))
 	files := harness.Files{System: base + ".system.md", Task: base + ".task.md", Harness: h.Harness}
 	if err := os.WriteFile(files.System, []byte(role.Body+"\n"), 0o600); err != nil {
 		return nil, err
@@ -308,10 +325,10 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 	if err := os.WriteFile(files.Task, []byte(prompt+"\n"), 0o600); err != nil {
 		return nil, err
 	}
-	// ASCII only: safe in file names everywhere. The dashboard maps logs to windows the same way.
-	window := s.Role
+	// ASCII only: safe in file names and Rex window labels everywhere.
+	window := key
 	if n > 1 {
-		window = s.Role + "-" + strconv.Itoa(n)
+		window = key + "-" + strconv.Itoa(n)
 	}
 	var command string
 	if r.deps.CommandFor != nil {
@@ -325,8 +342,8 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 		Cwd:        j.Worktree,
 		Command:    command,
 		ScriptFile: base + ".sh",
-		LogFile:    filepath.Join(paths.LogsDir, s.Role+"-"+strconv.Itoa(n)+".log"),
-		DoneFile:   filepath.Join(paths.DoneDir, s.Role+"-"+strconv.Itoa(n)),
+		LogFile:    filepath.Join(paths.LogsDir, key+"-"+strconv.Itoa(n)+".log"),
+		DoneFile:   filepath.Join(paths.DoneDir, key+"-"+strconv.Itoa(n)),
 		Tail:       string(h.Harness),
 	}
 	if err := r.update(func(j *job.Job) { j.Running = append(j.Running, window) }); err != nil {
@@ -341,7 +358,7 @@ func (r *run) startAgent(ctx context.Context, s agentSpec) (*attempt, error) {
 	stopBeat := r.heartbeat(window, req.LogFile, h.Harness)
 	if err := r.deps.Spawner.Start(ctx, req); err != nil {
 		stopBeat()
-		_ = r.update(func(j *job.Job) { j.Running = slices.DeleteFunc(j.Running, func(w string) bool { return w == window }) })
+		// Keep the launch recorded. Rex may have accepted it before the client lost its reply.
 		return nil, err
 	}
 	return &attempt{spec: s, window: window, req: req, timeoutMin: h.TimeoutMin, stopBeat: stopBeat}, nil

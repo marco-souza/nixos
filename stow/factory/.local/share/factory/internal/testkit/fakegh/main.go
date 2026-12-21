@@ -100,12 +100,13 @@ func (g *gh) answer() (out string, ok bool) {
 			return `[{"url":"` + pr + `"}]`, true
 		}
 		return "[]", true
-	case a == "pr" && b == "create" && g.has("--draft"):
+	case a == "pr" && b == "create":
 		n, _ := strconv.Atoi(g.read("count"))
 		n++
 		g.write("count", strconv.Itoa(n))
 		url := fmt.Sprintf("https://github.com/%s/pull/%d", owner, n)
 		g.write("pr", url)
+		g.write("draft", strconv.FormatBool(g.has("--draft")))
 		g.write("body", g.readBody(g.flag("--body-file")))
 		return url + "\n", true
 	case a == "pr" && b == "view":
@@ -115,13 +116,18 @@ func (g *gh) answer() (out string, ok bool) {
 			return "develop\n", true
 		case "body":
 			return g.read("body"), true
+		case "isDraft":
+			return strings.TrimSpace(g.read("draft")) + "\n", true
 		case "comments,reviews":
 			return `{"comments":[],"reviews":[]}`, true
 		}
 	case a == "pr" && b == "edit" && g.has("--body-file"):
 		g.write("body", g.readBody(g.flag("--body-file")))
 		return "", true
-	case a == "pr" && b == "edit" && g.has("--title"), a == "pr" && b == "ready":
+	case a == "pr" && b == "edit" && g.has("--title"):
+		return "", true
+	case a == "pr" && b == "ready":
+		g.write("draft", strconv.FormatBool(g.has("--undo")))
 		return "", true
 	case a == "pr" && b == "close":
 		_ = os.Remove(g.file("pr"))

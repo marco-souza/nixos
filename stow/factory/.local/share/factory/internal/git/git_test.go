@@ -54,6 +54,16 @@ func commitFile(t *testing.T, dir, name, content string) {
 
 func trim(s string) string { return strings.TrimSpace(s) }
 
+func TestFeedbackTimestampBoundary(t *testing.T) {
+	since := "2026-01-02T03:04:05.500Z"
+	if !atOrBefore("2026-01-02T03:04:05Z", since) {
+		t.Fatal("whole-second timestamp before fractional mtime counted as new")
+	}
+	if atOrBefore("2026-01-02T03:04:05.900Z", since) {
+		t.Fatal("later fractional timestamp counted as old")
+	}
+}
+
 func TestCreateWorktree(t *testing.T) {
 	r, g, wt := fixture(t)
 	if err := g.CreateWorktree(t.Context(), "feat", wt, "main"); err != nil {
@@ -67,6 +77,74 @@ func TestCreateWorktree(t *testing.T) {
 	}
 	if got := trim(testkit.Git(t, r.Repo, "config", "--get", "branch.feat.factory")); got != "true" {
 		t.Errorf("branch.feat.factory = %q, want true", got)
+	}
+}
+
+func TestTaskWorktreeIntegration(t *testing.T) {
+	_, g, jobWorktree := fixture(t)
+	ctx := t.Context()
+	if err := g.CreateWorktree(ctx, "feature/job-id", jobWorktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+	base, err := g.Head(ctx, jobWorktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := filepath.Join(filepath.Dir(jobWorktree), "worker")
+	branch := "factory-worker/T1/1-1/job-id"
+	if err := g.AddTaskWorktree(ctx, jobWorktree, worker, branch, base); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, worker, "worker.txt", "parallel work")
+	sha, err := g.Head(ctx, worker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commits, err := g.Commits(ctx, worker, base)
+	if err != nil || !slices.Equal(commits, []string{sha}) {
+		t.Fatalf("worker commits = %v, %v; want %s", commits, err, sha)
+	}
+	files, err := g.ChangedFiles(ctx, worker, base)
+	if err != nil || !slices.Equal(files, []string{"worker.txt"}) {
+		t.Fatalf("worker files = %v, %v", files, err)
+	}
+	if exists, err := g.ContainsCommit(ctx, jobWorktree, sha); err != nil || exists {
+		t.Fatalf("commit already integrated: %v, %v", exists, err)
+	}
+	if err := g.CherryPick(ctx, jobWorktree, sha); err != nil {
+		t.Fatal(err)
+	}
+	if exists, err := g.ContainsCommit(ctx, jobWorktree, sha); err != nil || !exists {
+		t.Fatalf("integrated commit not found: %v, %v", exists, err)
+	}
+	if err := g.RemoveTaskWorktree(ctx, worker, branch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(worker); !os.IsNotExist(err) {
+		t.Fatalf("worker worktree remains: %v", err)
+	}
+}
+
+func TestRemoveWorkerWorktreesUnder(t *testing.T) {
+	r, g, jobWorktree := fixture(t)
+	ctx := t.Context()
+	if err := g.CreateWorktree(ctx, "feature/job-id", jobWorktree, "main"); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(r.Repo, ".factory", "jobs", "job-id", "workers")
+	worker := filepath.Join(root, "T1")
+	branch := "factory-worker/1-1/T1/job-id"
+	if err := g.AddTaskWorktree(ctx, jobWorktree, worker, branch, "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RemoveWorktreesUnder(ctx, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(worker); !os.IsNotExist(err) {
+		t.Fatalf("worker worktree remains: %v", err)
+	}
+	if branches := trim(testkit.Git(t, r.Repo, "branch", "--list", branch)); branches != "" {
+		t.Fatalf("worker branch remains: %s", branches)
 	}
 }
 

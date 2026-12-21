@@ -67,12 +67,6 @@ func detach(name string, argv []string, cwd, logFile string) (int, error) {
 	return cmd.Process.Pid, nil
 }
 
-// Detach implements Spawner.
-func (ProcessSpawner) Detach(argv []string, cwd, logFile string) error {
-	_, err := detach(filepath.Base(argv[0]), argv, cwd, logFile)
-	return err
-}
-
 // pid is the live pid of process name, or 0.
 func (s ProcessSpawner) pid(jobID, name string) int {
 	b, err := os.ReadFile(pidFile(s.paths(jobID).RunDir, name))

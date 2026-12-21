@@ -21,6 +21,7 @@ type Kind string
 // The kinds of output.
 const (
 	Requirements    Kind = "requirements"
+	Gateway         Kind = "gateway"
 	TechDiscovery   Kind = "tech-discovery"
 	Design          Kind = "design"
 	DiscoveryReview Kind = "discovery-review"
@@ -112,7 +113,7 @@ func OutputPath(kind Kind, a OutputArgs) (string, error) {
 		return a.Name, nil
 	}
 	switch kind {
-	case Requirements, TechDiscovery, Design, Spec, TestPlan:
+	case Requirements, Gateway, TechDiscovery, Design, Spec, TestPlan:
 		return p.Doc(string(kind)), nil
 	case DiscoveryReview:
 		return p.DiscoveryReview(a.N), nil
@@ -203,6 +204,7 @@ type PlanTask struct{ ID, Specialist string }
 type Plan struct {
 	Tasks    []PlanTask
 	Run      []string
+	Waves    [][]string
 	Lenses   []string
 	Criteria []int
 }
@@ -211,6 +213,7 @@ var (
 	taskHeading = regexp.MustCompile(`^###\s+(T\d+)\b`)
 	specialist  = regexp.MustCompile(`(?i)^Specialist:\s*(.+)$`)
 	runPrefix   = regexp.MustCompile(`(?i)^Run:\s*`)
+	wavePrefix  = regexp.MustCompile(`(?i)^Wave\s+\d+:\s*`)
 	criterion   = regexp.MustCompile(`^\s*(\d+)\.\s`)
 )
 
@@ -233,15 +236,21 @@ func ParsePlan(text string) Plan {
 		}
 	}
 	run, _ := section(text, "## Run")
-	var parts []string
-	for _, l := range run {
-		if s := runPrefix.ReplaceAllString(unmark(l), ""); s != "" {
-			parts = append(parts, s)
+	for _, line := range run {
+		line = unmark(line)
+		var values []string
+		switch {
+		case wavePrefix.MatchString(line):
+			values = splitIDs(wavePrefix.ReplaceAllString(line, ""))
+		case runPrefix.MatchString(line):
+			for _, id := range splitIDs(runPrefix.ReplaceAllString(line, "")) {
+				p.Waves = append(p.Waves, []string{id}) // old Run syntax is serial
+				p.Run = append(p.Run, id)
+			}
 		}
-	}
-	for s := range strings.SplitSeq(strings.Join(parts, ","), ",") {
-		if s = strings.TrimSuffix(strings.TrimSpace(s), "."); s != "" {
-			p.Run = append(p.Run, s)
+		if len(values) > 0 {
+			p.Waves = append(p.Waves, values)
+			p.Run = append(p.Run, values...)
 		}
 	}
 	crit, _ := section(text, "## Acceptance criteria")
@@ -256,6 +265,17 @@ func ParsePlan(text string) Plan {
 }
 
 // ParseTestPlan reads the validators a test plan lists.
+func splitIDs(text string) []string {
+	var ids []string
+	for item := range strings.SplitSeq(text, ",") {
+		if item = strings.TrimSuffix(strings.TrimSpace(item), "."); item != "" {
+			ids = append(ids, item)
+		}
+	}
+	return ids
+}
+
+// ParseTestPlan reads the validator list from a test plan.
 func ParseTestPlan(text string) (validators []string) {
 	validators, _ = listLine(text, "Validators")
 	return validators
@@ -275,6 +295,159 @@ func ParseDiscoveryReview(text string) (DiscoveryVerdict, error) {
 	}
 	word, _, _ := strings.Cut(m[1], " ")
 	return DiscoveryVerdict{Verdict: word, Step: m[2]}, nil
+}
+
+// RouteDecision is the gateway's selected PR circuit and concise reason.
+type RouteDecision struct {
+	Circuit job.Circuit
+	Reason  string
+}
+
+var gatewayLine = regexp.MustCompile(`^ROUTE: (SHORT|LONG)$`)
+
+// ParseRoute reads a gateway verdict and its required reason section.
+func ParseRoute(text string) (RouteDecision, error) {
+	m := gatewayLine.FindStringSubmatch(firstLine(text))
+	if m == nil {
+		return RouteDecision{}, errors.New("first line must be ROUTE: SHORT or ROUTE: LONG")
+	}
+	body, ok := section(text, "## Reason")
+	if !ok || strings.TrimSpace(strings.Join(body, "\n")) == "" {
+		return RouteDecision{}, errors.New(`missing or empty "## Reason"`)
+	}
+	circuit := job.CircuitLong
+	if m[1] == "SHORT" {
+		circuit = job.CircuitShort
+	}
+	return RouteDecision{Circuit: circuit, Reason: strings.Join(strings.Fields(strings.Join(body, "\n")), " ")}, nil
+}
+
+// RequirementsCriteria returns the numbered requirements the short circuit
+// must cover with evidence.
+func RequirementsCriteria(text string) []int {
+	body, _ := section(text, "## Requirements")
+	var out []int
+	for _, line := range body {
+		if m := criterion.FindStringSubmatch(line); m != nil {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				out = append(out, n)
+			}
+		}
+	}
+	return out
+}
+
+var (
+	evidenceLine = regexp.MustCompile(`^\s*(?:[-*+]\s*)?(\d+)\.\s+PASS:\s*\S`)
+	passedCheck  = regexp.MustCompile(`(?m)^\s*(?:[-*+]\s*)?PASS:\s+(.+?)\s*$`)
+	inlineCode   = regexp.MustCompile("`([^`]+)`")
+)
+
+// CheckShortBuildOutput checks the status line of the short implementation.
+func CheckShortBuildOutput(text string) Check {
+	if strings.TrimSpace(firstLine(text)) == "STATUS: PROMOTE" {
+		body, ok := section(text, "## Why")
+		if !ok || strings.TrimSpace(strings.Join(body, "\n")) == "" {
+			return fail(`STATUS: PROMOTE requires a non-empty "## Why" section`)
+		}
+		return Check{OK: true, Verdict: "PROMOTE"}
+	}
+	return checkLine(Build, text)
+}
+
+// PromotionReason is the explanation for a short-to-long promotion.
+func PromotionReason(text string) string {
+	body, _ := section(text, "## Why")
+	return strings.TrimSpace(strings.Join(body, "\n"))
+}
+
+// RequiredChecks extracts explicit `Run <command>` entries from the repo's
+// Validation section. Unstructured instructions remain the agent's judgment.
+func RequiredChecks(instructions string) []string {
+	body, ok := section(instructions, "## Validation")
+	if !ok {
+		return nil
+	}
+	var checks []string
+	for _, line := range body {
+		line = strings.TrimSpace(line)
+		if len(line) < 4 || !strings.EqualFold(line[:4], "Run ") {
+			continue
+		}
+		rest := strings.TrimSpace(line[4:])
+		if codes := inlineCode.FindAllStringSubmatch(rest, -1); len(codes) > 0 {
+			for _, code := range codes {
+				checks = append(checks, strings.TrimSpace(code[1]))
+			}
+			continue
+		}
+		if before, _, found := strings.Cut(rest, " from "); found {
+			rest = before
+		} else if before, _, found := strings.Cut(rest, "."); found {
+			rest = before
+		}
+		if command := strings.TrimSpace(strings.TrimRight(rest, ".:")); command != "" {
+			checks = append(checks, command)
+		}
+	}
+	return slices.Compact(checks)
+}
+
+func commandPassed(lines []string, expected string) bool {
+	for _, line := range lines {
+		m := passedCheck.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		command := strings.Trim(strings.TrimSpace(m[1]), "`")
+		if command == expected || strings.HasPrefix(command, expected+" ") || strings.HasPrefix(command, expected+":") || strings.HasPrefix(command, expected+" —") {
+			return true
+		}
+	}
+	return false
+}
+
+// CheckShortBuild requires evidence for every numbered requirement and each
+// known required repository check.
+func CheckShortBuild(requirements, build string, requiredChecks ...string) Check {
+	criteria := RequirementsCriteria(requirements)
+	if len(criteria) == 0 {
+		return fail("requirements have no numbered acceptance criteria")
+	}
+	body, ok := section(build, "## Acceptance evidence")
+	if !ok {
+		return fail(`missing "## Acceptance evidence"`)
+	}
+	seen := map[int]bool{}
+	for _, line := range body {
+		if m := evidenceLine.FindStringSubmatch(line); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			seen[n] = true
+		}
+	}
+	for _, n := range criteria {
+		if !seen[n] {
+			return fail(fmt.Sprintf("missing PASS evidence for requirement %d", n))
+		}
+	}
+	checks, ok := section(build, "## Checks")
+	var commands []string
+	if ok {
+		for _, match := range passedCheck.FindAllStringSubmatch(strings.Join(checks, "\n"), -1) {
+			if command := strings.Trim(strings.TrimSpace(match[1]), "`"); command != "" {
+				commands = append(commands, command)
+			}
+		}
+	}
+	if len(commands) == 0 {
+		return fail(`missing a passing command under "## Checks"`)
+	}
+	for _, required := range requiredChecks {
+		if !commandPassed(checks, required) {
+			return fail(fmt.Sprintf("missing PASS result for required check %q", required))
+		}
+	}
+	return pass
 }
 
 func deliverableOf(text string) job.Deliverable {
@@ -448,9 +621,19 @@ func checkSpec(text string) Check {
 	for i, t := range plan.Tasks {
 		ids[i] = t.ID
 	}
+	seen := map[string]bool{}
 	for _, r := range plan.Run {
 		if !slices.Contains(ids, r) {
 			return fail(fmt.Sprintf("Run lists unknown task %q", r))
+		}
+		if seen[r] {
+			return fail(fmt.Sprintf("Run lists task %q more than once", r))
+		}
+		seen[r] = true
+	}
+	for _, id := range ids {
+		if !seen[id] {
+			return fail(fmt.Sprintf("Run omits task %q", id))
 		}
 	}
 	return pass
@@ -461,6 +644,11 @@ var firstTitle = regexp.MustCompile(`^# \S`)
 // CheckOutput checks an agent's output of the given kind.
 func CheckOutput(kind Kind, text string, cfg config.Config) Check {
 	switch kind {
+	case Gateway:
+		if _, err := ParseRoute(text); err != nil {
+			return fail(err.Error())
+		}
+		return pass
 	case Requirements:
 		if !strings.HasPrefix(firstLine(text), "# ") {
 			return fail(`first line must start with "# "`)

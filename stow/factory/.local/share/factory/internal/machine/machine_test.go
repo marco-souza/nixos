@@ -28,6 +28,7 @@ type mod func(*job.Job)
 // mkJob is a job in a stage; stages other than requirements start with no wait.
 func mkJob(mods ...mod) job.Job {
 	j := job.New(job.NewArgs{ID: id, Branch: "factory/" + id, Base: "main", Feature: "f", Repo: "/repo", Harness: config.Claude, Slot: 1, Now: earlier})
+	j.Circuit = "" // legacy workflow unless a test opts into a circuit
 	for _, m := range mods {
 		m(&j)
 	}
@@ -137,13 +138,17 @@ func TestRouteLinearStages(t *testing.T) {
 		{"rebase", "qa-wait"},
 		{"qa-wait", "validation"},
 		{"validation", "validation-judge"},
-		{"finalize", "done"},
 	} {
 		t.Run(string(c[0])+" → "+string(c[1]), func(t *testing.T) {
 			j := routeOK(t, mkJob(in(c[0])), done(c[0]))
 			match(t, j, map[string]any{"stage": string(c[1]), "waitingFor": nada, "waitingSince": nada})
 		})
 	}
+
+	t.Run("legacy finalization completes after its human approval", func(t *testing.T) {
+		j := routeOK(t, inTrip(in(job.StageFinalize)), done(job.StageFinalize))
+		match(t, j, map[string]any{"stage": "done", "waitingFor": nada, "waitingSince": nada})
+	})
 
 	t.Run("a report job goes from preflight to report, then to the human", func(t *testing.T) {
 		r := routeOK(t, mkJob(in(job.StagePreflight), func(j *job.Job) { j.Deliverable = job.DeliverReport }), done(job.StagePreflight))
@@ -154,6 +159,72 @@ func TestRouteLinearStages(t *testing.T) {
 	t.Run("planning done sets planned and goes to build", func(t *testing.T) {
 		j := routeOK(t, inTrip(in(job.StagePlanning), func(j *job.Job) { j.Planned = false }), done(job.StagePlanning))
 		match(t, j, map[string]any{"stage": "build", "planned": true, "trip": 1})
+	})
+}
+
+func TestRouteCircuits(t *testing.T) {
+	pendingCircuit := func(j *job.Job) { j.Circuit = job.CircuitPending }
+	t.Run("preflight routes a new PR job through the gateway", func(t *testing.T) {
+		j := routeOK(t, mkJob(in(job.StagePreflight), pendingCircuit), done(job.StagePreflight))
+		match(t, j, map[string]any{"stage": "gateway"})
+	})
+	t.Run("short route skips directly to the one-builder build", func(t *testing.T) {
+		j := routeOK(t, mkJob(in(job.StageGateway), pendingCircuit), Outcome{Kind: OutcomeDone, Stage: job.StageGateway, Circuit: job.CircuitShort, RouteReason: "bounded fix"})
+		match(t, j, map[string]any{"stage": "build", "circuit": "short", "circuitReason": "bounded fix", "trip": 1})
+		trips(t, j, rec(1, 1))
+	})
+	t.Run("a routed long job cannot downgrade to short", func(t *testing.T) {
+		j := routeOK(t, mkJob(in(job.StageGateway), func(j *job.Job) { j.Circuit = job.CircuitLong }), Outcome{Kind: OutcomeDone, Stage: job.StageGateway, Circuit: job.CircuitShort, RouteReason: "bounded"})
+		match(t, j, map[string]any{"stage": "needs-human", "circuit": "long", "waitingFor": "failure"})
+	})
+	t.Run("long route enters the consolidated lead checkpoint", func(t *testing.T) {
+		j := routeOK(t, mkJob(in(job.StageGateway), pendingCircuit), Outcome{Kind: OutcomeDone, Stage: job.StageGateway, Circuit: job.CircuitLong, RouteReason: "shared contract risk"})
+		match(t, j, map[string]any{"stage": "lead", "circuit": "long", "circuitReason": "shared contract risk", "trip": 0})
+	})
+	t.Run("overlapping parallel work returns to the lead for a serial replan", func(t *testing.T) {
+		j := routeOK(t, mkJob(in(job.StageBuild), func(j *job.Job) {
+			j.Circuit, j.Planned, j.ReasonFile = job.CircuitLong, true, ""
+		}), done(job.StageBuild, func(o *Outcome) { o.Verdict, o.ReasonFile = "REPLAN", "/trip/parallel-conflict.md" }))
+		match(t, j, map[string]any{"stage": "lead", "circuit": "long", "planned": false, "reasonFile": "/trip/parallel-conflict.md"})
+	})
+	t.Run("short build promotes without changing the job branch or trip", func(t *testing.T) {
+		before := mkJob(in(job.StageBuild), func(j *job.Job) { j.Circuit, j.CircuitReason = job.CircuitShort, "bounded" }, func(j *job.Job) { j.Trip, j.Trips = 1, []job.TripRecord{rec(1, 1)} })
+		branch := before.Branch
+		j := routeOK(t, before, Outcome{Kind: OutcomeDone, Stage: job.StageBuild, Verdict: "PROMOTE", Reason: "needs a schema change"})
+		match(t, j, map[string]any{"stage": "lead", "circuit": "long", "circuitReason": "Promoted from short: needs a schema change", "trip": 1})
+		if j.Branch != branch {
+			t.Fatalf("promotion changed branch %q to %q", branch, j.Branch)
+		}
+	})
+	t.Run("lead questions return to requirements and resume the lead without rerouting", func(t *testing.T) {
+		before := mkJob(in(job.StageLead), func(j *job.Job) { j.Circuit = job.CircuitLong })
+		j := routeOK(t, before, done(job.StageLead, func(o *Outcome) { o.HumanQuestions, o.QuestionsFile = true, "/design.md" }))
+		match(t, j, map[string]any{"stage": "requirements", "waitingFor": "requirements", "afterRequirements": "lead", "questionsFile": "/design.md"})
+		j = routeOK(t, j, done(job.StageRequirements))
+		match(t, j, map[string]any{"stage": "preflight", "afterRequirements": "lead", "waitingFor": nada})
+		j = routeOK(t, j, done(job.StagePreflight))
+		match(t, j, map[string]any{"stage": "lead", "waitingFor": nada, "afterRequirements": nada})
+	})
+	t.Run("short check failure retries the implementation agent", func(t *testing.T) {
+		before := mkJob(in(job.StageShortVerify), func(j *job.Job) { j.Circuit = job.CircuitShort })
+		j := routeOK(t, before, Outcome{Kind: OutcomeFailed, Stage: job.StageShortVerify, Reason: "missing required check"})
+		match(t, j, map[string]any{"stage": "needs-human", "resumeStage": "build", "waitingFor": "failure", "reason": "missing required check"})
+	})
+	t.Run("long validation finalizes before requesting human review", func(t *testing.T) {
+		j := routeOK(t, inTrip(in(job.StageValidationJudge), func(j *job.Job) { j.Circuit = job.CircuitLong }), done(job.StageValidationJudge, verdict("PASS")))
+		match(t, j, map[string]any{"stage": "finalize", "ready": true, "waitingFor": nada})
+	})
+	t.Run("long rework keeps discovery, design and planning with the lead", func(t *testing.T) {
+		j := routeOK(t, inTrip(in(job.StageBuildJudge), func(j *job.Job) { j.Circuit = job.CircuitLong }), done(job.StageBuildJudge, verdict("CHANGES"), reasonFile("/trip-1/build-judge.md")))
+		match(t, j, map[string]any{"stage": "lead", "trip": 2, "reasonFile": "/trip-1/build-judge.md"})
+	})
+	t.Run("a verified short build is ready before human review", func(t *testing.T) {
+		j := routeOK(t, mkJob(in(job.StageBuild), func(j *job.Job) { j.Circuit = job.CircuitShort }), done(job.StageBuild, verdict("READY")))
+		match(t, j, map[string]any{"stage": "short-verify"})
+		j = routeOK(t, j, done(job.StageShortVerify))
+		match(t, j, map[string]any{"stage": "finalize", "ready": true})
+		j = routeOK(t, j, done(job.StageFinalize))
+		match(t, j, map[string]any{"stage": "human-review", "waitingFor": "human-review", "ready": true})
 	})
 }
 
@@ -280,7 +351,7 @@ func TestRouteBuildJudge(t *testing.T) {
 }
 
 func TestRouteValidationJudge(t *testing.T) {
-	t.Run("PASS goes to human-review", func(t *testing.T) {
+	t.Run("legacy PASS waits for human-review", func(t *testing.T) {
 		j := routeOK(t, inTrip(in(job.StageValidationJudge)), done(job.StageValidationJudge, verdict("PASS")))
 		match(t, j, map[string]any{"stage": "human-review", "waitingFor": "human-review", "waitingSince": ts(now)})
 		trips(t, j, withJudge(rec(1, 1), "", "PASS"))
@@ -372,9 +443,20 @@ func TestRouteFailuresAndGuards(t *testing.T) {
 }
 
 func TestApplyCommandApprove(t *testing.T) {
-	t.Run("human-review → finalize, ready", func(t *testing.T) {
+	t.Run("legacy human review advances to finalize", func(t *testing.T) {
 		j := applyOK(t, inTrip(in(job.StageHumanReview), waits(job.WaitHumanReview, earlier)), Command{Kind: CmdApprove})
 		match(t, j, map[string]any{"stage": "finalize", "ready": true, "waitingFor": nada, "waitingSince": nada})
+	})
+	t.Run("new circuit review completes without merging", func(t *testing.T) {
+		ready := true
+		j := applyOK(t, inTrip(in(job.StageHumanReview), waits(job.WaitHumanReview, earlier), func(j *job.Job) { j.Circuit, j.Ready = job.CircuitLong, &ready }), Command{Kind: CmdApprove})
+		match(t, j, map[string]any{"stage": "done", "waitingFor": nada, "waitingSince": nada})
+	})
+	t.Run("approving a failed new circuit never marks it ready", func(t *testing.T) {
+		j := applyOK(t, inTrip(in(job.StageNeedsHuman), func(j *job.Job) {
+			j.Circuit, j.WaitingFor, j.ResumeStage, j.Reason = job.CircuitShort, job.WaitFailure, job.StageBuild, "check failed"
+		}), Command{Kind: CmdApprove})
+		match(t, j, map[string]any{"stage": "done", "ready": false, "stoppedReason": "check failed", "waitingFor": nada})
 	})
 
 	t.Run("an escalation resumes where the judge would have gone", func(t *testing.T) {
@@ -404,6 +486,10 @@ func TestApplyCommandApprove(t *testing.T) {
 			"stage": "finalize", "ready": false, "waitingFor": nada, "capHit": nada, "resumeStage": nada, "reason": nada,
 			"stoppedReason": "trip cap (3) reached",
 		})
+	})
+
+	t.Run("an unready new PR cannot be approved as human review", func(t *testing.T) {
+		wantCommandError(t, mkJob(in(job.StageHumanReview), func(j *job.Job) { j.Circuit = job.CircuitShort }), Command{Kind: CmdApprove}, "cannot approve 261126-x before its PR is ready")
 	})
 
 	t.Run("anything else has nothing to approve", func(t *testing.T) {

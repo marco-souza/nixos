@@ -2,10 +2,7 @@ module github.com/marco-souza/nixos/stow/factory
 
 go 1.27.4
 
-require (
-	github.com/spf13/cobra v1.10.2
-	github.com/yuin/goldmark v1.8.7
-)
+require github.com/spf13/cobra v1.10.2
 
 require (
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect

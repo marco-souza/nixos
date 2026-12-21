@@ -14,6 +14,7 @@ var now = time.Date(2026, 11, 26, 12, 0, 0, 0, time.UTC)
 
 func mk(mods ...func(*job.Job)) job.Job {
 	j := job.New(job.NewArgs{ID: "261126-x", Branch: "factory/261126-x", Base: "main", Feature: "f", Repo: "/repo", Harness: config.Claude, Slot: 1, Now: now.Add(-2 * time.Hour)})
+	j.Circuit = "" // legacy workflow unless a test opts into a circuit
 	for _, m := range mods {
 		m(&j)
 	}
@@ -62,6 +63,7 @@ func TestWhatForAndNextHint(t *testing.T) {
 	}{
 		{"grill", mk(), "Answer the grill questions", "factory answer 261126-x"},
 		{"running", mk(stage(job.StageBuild)), "", "factory logs 261126-x -f to watch"},
+		{"paused Rex job", mk(stage(job.StageBuild), func(j *job.Job) { j.Paused = true }), "Paused in Rex at build", "factory run 261126-x to reopen and resume"},
 		{"done", mk(stage(job.StageDone)), "", ""},
 		{
 			"review with pr", mk(waiting(job.StageHumanReview, job.WaitHumanReview), func(j *job.Job) { j.PR = "https://x/pull/7" }),
@@ -115,6 +117,15 @@ func TestNextLines(t *testing.T) {
 	}
 	if got := NextLines(long); !slices.Equal(got, want) {
 		t.Errorf("long:\n%s", strings.Join(got, "\n"))
+	}
+}
+
+func TestPausedJobStatusTable(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	j := mk(stage(job.StageBuild), func(j *job.Job) { j.Paused = true })
+	got := StatusTable([]job.Job{j}, now)
+	if !strings.Contains(got, "paused build") || !strings.Contains(got, "paused") {
+		t.Fatalf("paused job not shown in the status table:\n%s", got)
 	}
 }
 

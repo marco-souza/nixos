@@ -103,9 +103,51 @@ type options struct {
 	heartbeat int // ms
 	// noGrill stops after `factory new`: the question is pending.
 	noGrill bool
+	// rex exercises dispatch through the visible worker host with fake Rex.
+	rex bool
 }
 
 // world is one test's repo, deps and records.
+type fakeRexSpawner struct {
+	inline      proc.InlineSpawner
+	mu          sync.Mutex
+	workers     []string
+	drivers     []string
+	closed      []string
+	driverAlive bool
+}
+
+func (s *fakeRexSpawner) Preflight(context.Context) error { return nil }
+func (s *fakeRexSpawner) Start(ctx context.Context, req proc.SpawnRequest) error {
+	s.mu.Lock()
+	s.workers = append(s.workers, req.Window)
+	s.mu.Unlock()
+	return s.inline.Start(ctx, req)
+}
+
+func (s *fakeRexSpawner) IsAlive(_, window string) bool { return window == "driver" && s.driverAlive }
+
+func (s *fakeRexSpawner) Kill(_, window string) {
+	if window == "driver" {
+		s.driverAlive = false
+	}
+}
+func (*fakeRexSpawner) KillAgents(string) {}
+func (s *fakeRexSpawner) RespawnDriver(id, _, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drivers = append(s.drivers, id)
+	s.driverAlive = true
+	return nil
+}
+
+func (s *fakeRexSpawner) CloseJob(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closed = append(s.closed, id)
+	return nil
+}
+
 type world struct {
 	t       *testing.T
 	repo    testkit.Repo
@@ -121,6 +163,7 @@ type world struct {
 	notes     []string
 	logs      []string
 	harnesses map[string][]config.Harness
+	rex       *fakeRexSpawner
 }
 
 // setup makes a repo with a bare origin, hooks that log to a file, a
@@ -158,9 +201,15 @@ func setup(t *testing.T, scenario testkit.Scenario, o options) *world {
 
 	exec := envRunner{env: map[string]string{"FAKE_GH_DIR": w.ghDir}}
 	clock := testkit.NewFakeClock()
+	inline := proc.InlineSpawner{Exec: exec, Self: bins.Factory}
+	var spawner proc.Spawner = inline
+	if o.rex {
+		w.rex = &fakeRexSpawner{inline: inline}
+		spawner = proc.JobSpawner{Repo: r.Repo, Process: inline, Rex: w.rex}
+	}
 	w.deps = deps.Deps{
 		Exec:    exec,
-		Spawner: proc.InlineSpawner{Exec: exec, Self: bins.Factory},
+		Spawner: spawner,
 		Git:     &git.Git{Exec: exec, Repo: r.Repo},
 		GH:      &git.GitHub{Exec: exec, Repo: r.Repo},
 		Roles:   factory.Roles,
@@ -364,7 +413,7 @@ func TestE2E(t *testing.T) {
 		transcript, err := os.ReadFile(filepath.Join(w.paths.GrillDir, "transcript.md"))
 		must(t, err)
 		contains(t, "transcript", string(transcript), "## Answer\n\nAdmins, please.")
-		eq(t, "stage after the grill", w.load().Stage, job.StageTechDiscovery)
+		eq(t, "stage after the grill", w.load().Stage, job.StageGateway)
 
 		// main moves on while the job runs, so the rebase has something to do.
 		must(t, os.WriteFile(filepath.Join(w.repo.Repo, "main.txt"), []byte("main\n"), 0o600))
@@ -387,7 +436,7 @@ func TestE2E(t *testing.T) {
 		eq(t, "stage", j.Stage, job.StageDone)
 
 		// Criterion 10: the docs stay in the job folder.
-		for _, k := range []string{"requirements", "tech-discovery", "design", "spec", "test-plan"} {
+		for _, k := range []string{"requirements", "gateway", "tech-discovery", "design", "spec", "test-plan"} {
 			if _, err := os.Stat(filepath.Join(w.paths.JobDir, "docs", k+".md")); err != nil {
 				t.Errorf("doc %s: %v", k, err)
 			}
@@ -412,7 +461,7 @@ func TestE2E(t *testing.T) {
 		eq(t, "proof ref", w.origin("ls-tree", "--name-only", "factory-proof/"+w.id),
 			"ac1-e2e-requests-over-the-limit-get-a-429.txt\nac2-e2e-the-limit-is-configurable.txt")
 
-		// Criterion 12: one draft PR, opened at the first build push.
+		// Long-circuit jobs open a draft PR at the first reviewable build push.
 		creates := w.ghCalls("pr", "create")
 		eq(t, "pr create calls", len(creates), 1)
 		if !slices.Contains(creates[0], "--draft") {
@@ -442,7 +491,175 @@ func TestE2E(t *testing.T) {
 		eqSlice(t, "hooks", w.hooks(), []string{"prOpened " + pr, "qaReady " + w.origin("rev-parse", j.Branch)})
 		contains(t, "validator task", w.task("validator-e2e-1"), "Target: https://qa.example/"+w.id)
 		// Criterion 10: absolute paths in the prompts.
-		contains(t, "planner task", w.task("planner-1"), "Docs: requirements="+w.paths.JobDir+"/docs/requirements.md,")
+		contains(t, "lead task", w.task("lead-1"), "Docs: requirements="+w.paths.JobDir+"/docs/requirements.md,")
+	})
+
+	t.Run("short route verifies evidence before opening a ready PR", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"short"}}, options{})
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		eq(t, "circuit", j.Circuit, job.CircuitShort)
+		eq(t, "circuit reason", j.CircuitReason, "The fake route is configured by the test scenario.")
+		if j.Ready == nil || !*j.Ready {
+			t.Fatal("short job reached review without passing its checks")
+		}
+		create := w.ghCalls("pr", "create")
+		eq(t, "ready PR count", len(create), 1)
+		if slices.Contains(create[0], "--draft") {
+			t.Fatalf("short PR opened as draft: %q", create[0])
+		}
+		eq(t, "short proof ref", w.origin("ls-tree", "--name-only", "factory-proof/"+w.id), "ac1-requirement.txt")
+		contains(t, "short PR proof", w.body(), "## Proof")
+		contains(t, "short PR proof", w.body(), "ac1-requirement.txt")
+		for _, role := range []string{"tech-discoverer", "designer", "planner", "reviewer-code", "build-judge", "test-planner", "validator-e2e"} {
+			if _, err := os.Stat(filepath.Join(w.paths.RunDir, role+"-1.task.md")); err == nil {
+				t.Errorf("short route started unnecessary %s agent", role)
+			}
+		}
+		if len(w.hooks()) != 0 {
+			t.Errorf("short route ran long-circuit hooks: %q", w.hooks())
+		}
+	})
+
+	t.Run("new Rex jobs dispatch workers and driver through fake Rex", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"short"}}, options{rex: true})
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		eq(t, "host", j.Spawner, "rex")
+		if !slices.Equal(w.rex.workers, []string{"requirements", "requirements-2", "gateway", "builder-general"}) {
+			t.Errorf("Rex workers = %q", w.rex.workers)
+		}
+		if !slices.Equal(w.rex.drivers, []string{w.id}) {
+			t.Errorf("Rex drivers = %q", w.rex.drivers)
+		}
+	})
+
+	t.Run("queued feedback drafts a ready PR before the next cycle", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"long"}}, options{rex: true})
+		eq(t, "run", w.run(), driver.Waiting)
+		before := w.load()
+		stateIs(t, before, job.StageHumanReview, job.WaitHumanReview)
+		if before.Ready == nil || !*before.Ready {
+			t.Fatal("initial long PR is not ready")
+		}
+		before.Stage, before.WaitingFor, before.Running = job.StageFinalize, "", []string{}
+		if err := job.Save(w.paths.JobFile, &before, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		w.rex.driverAlive = true
+		queued, err := app.Feedback(t.Context(), w.repo.Repo, w.id, "Add one edge case.", w.deps)
+		must(t, err)
+		if !queued.FeedbackQueued || queued.Cycle != before.Cycle {
+			t.Fatalf("feedback was not queued: %+v", queued)
+		}
+		eq(t, "undo-ready before checkpoint", len(w.ghCalls("pr", "ready", pr, "--undo")), 0)
+		eq(t, "run", w.run(), driver.Waiting)
+		w.rex.driverAlive = false
+		j := w.load()
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		eq(t, "cycle", j.Cycle, 2)
+		eq(t, "same PR", j.PR, before.PR)
+		eq(t, "ready transitions", fmt.Sprint(w.ghCalls("pr", "ready")), fmt.Sprint([][]string{{"pr", "ready", pr}, {"pr", "ready", pr, "--undo"}, {"pr", "ready", pr}}))
+		if _, err := os.Stat(w.paths.PendingFeedback(1)); !os.IsNotExist(err) {
+			t.Errorf("queued feedback remains after apply: %v", err)
+		}
+	})
+
+	t.Run("failed short evidence leaves no ready PR", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"short"}, "missingCheck": {"1"}}, options{})
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		stateIs(t, j, job.StageNeedsHuman, job.WaitFailure)
+		eq(t, "reason", j.Reason, `missing a passing command under "## Checks"`)
+		eq(t, "PR", j.PR, "")
+		eq(t, "PR creation", len(w.ghCalls("pr", "create")), 0)
+	})
+
+	t.Run("risk discovered in short promotes the same job and branch", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"short"}, "promote": {"1"}}, options{})
+		branch := w.load().Branch
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		eq(t, "branch", j.Branch, branch)
+		eq(t, "circuit", j.Circuit, job.CircuitLong)
+		contains(t, "promotion reason", j.CircuitReason, "Promoted from short: The change needs a design decision.")
+		log := w.origin("log", "--format=%s", j.Branch)
+		if strings.Count(log, fmt.Sprintf("feat: t1 for %s (cycle 1 trip 1)", w.id)) < 2 {
+			t.Errorf("promotion did not preserve partial implementation:\n%s", log)
+		}
+		if !slices.Contains(w.ghCalls("pr", "create")[0], "--draft") {
+			t.Errorf("promoted long route did not open a draft PR")
+		}
+	})
+
+	t.Run("independent long tasks use isolated worktrees and integrate before validation", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"long"}, "parallel": {"1"}}, options{rex: true})
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		if j.Stage != job.StageHumanReview {
+			t.Fatalf("parallel job stopped at %s: %s\n%s", j.Stage, j.Reason, strings.Join(w.activity(), "\n"))
+		}
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		if !slices.Equal(j.Trips[0].Built, []string{"T1", "T2"}) {
+			t.Errorf("integrated tasks = %v", j.Trips[0].Built)
+		}
+		for _, item := range []struct{ id, role string }{{"T1", "builder-backend"}, {"T2", "builder-frontend"}} {
+			id := item.id
+			task := w.task(item.role + "-" + id + "-1")
+			contains(t, id+" worker", task, filepath.Join(w.paths.JobDir, "workers", "cycle-1-trip-1", id))
+			worker := filepath.Join(w.paths.JobDir, "workers", "cycle-1-trip-1", id)
+			if _, err := os.Stat(worker); !os.IsNotExist(err) {
+				t.Errorf("integrated worker worktree %s remains: %v", id, err)
+			}
+		}
+		build, err := os.ReadFile(filepath.Join(w.paths.TripDir(1), "build.md"))
+		must(t, err)
+		contains(t, "build notes", string(build), "## T1")
+		contains(t, "build notes", string(build), "## T2")
+		files := strings.Split(w.origin("ls-tree", "-r", "--name-only", j.Branch), "\n")
+		for _, file := range []string{"src/t1.txt", "src/t2.txt"} {
+			if !slices.Contains(files, file) {
+				t.Errorf("integrated branch lacks %s: %v", file, files)
+			}
+		}
+	})
+
+	t.Run("dependent wave waits until parallel tasks integrate", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"long"}, "waves": {"1"}}, options{rex: true})
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		if !slices.Equal(j.Trips[0].Built, []string{"T1", "T2", "T3"}) {
+			t.Fatalf("integrated task order = %v", j.Trips[0].Built)
+		}
+		files := strings.Split(w.origin("ls-tree", "-r", "--name-only", j.Branch), "\n")
+		for _, file := range []string{"src/t1.txt", "src/t2.txt", "src/t3.txt"} {
+			if !slices.Contains(files, file) {
+				t.Errorf("dependent wave branch lacks %s", file)
+			}
+		}
+		contains(t, "dependent builder task", w.task("builder-general-1"), "Assignment: Task T3")
+	})
+
+	t.Run("overlapping parallel tasks replan before either commit is integrated", func(t *testing.T) {
+		w := setup(t, testkit.Scenario{"circuit": {"long"}, "parallel": {"1"}, "overlap": {"1"}}, options{rex: true})
+		eq(t, "run", w.run(), driver.Waiting)
+		j := w.load()
+		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
+		contains(t, "activity", strings.Join(w.activity(), "\n"), "both changed src/shared.txt; replan them as serial work")
+		log := w.origin("log", "--format=%s", j.Branch)
+		for _, task := range []string{"T1", "T2"} {
+			if count := strings.Count(log, fmt.Sprintf("feat: %s for %s (cycle 1 trip 1)", strings.ToLower(task), w.id)); count != 1 {
+				t.Errorf("%s was integrated %d times:\n%s", task, count, log)
+			}
+		}
+		workerRoot := filepath.Join(w.paths.JobDir, "workers", "cycle-1-trip-1")
+		if _, err := os.Stat(workerRoot); !os.IsNotExist(err) {
+			t.Errorf("unintegrated worker worktrees remain after serial replan: %v", err)
+		}
 	})
 
 	t.Run("build-judge CHANGES twice then APPROVE", func(t *testing.T) {
@@ -458,8 +675,8 @@ func TestE2E(t *testing.T) {
 		}
 		eqSlice(t, "build judges", judges, []string{"CHANGES", "CHANGES", "APPROVE"})
 		eqSlice(t, "trip folders", w.trips(), []string{"trip-1", "trip-2", "trip-3"})
-		contains(t, "planner-2", w.task("planner-2"), "Inputs: "+filepath.Join(w.paths.TripDir(1), "build-judge.md"))
-		contains(t, "planner-3", w.task("planner-3"), "Inputs: "+filepath.Join(w.paths.TripDir(2), "build-judge.md"))
+		contains(t, "lead-2", w.task("lead-2"), filepath.Join(w.paths.TripDir(1), "build-judge.md"))
+		contains(t, "lead-3", w.task("lead-3"), filepath.Join(w.paths.TripDir(2), "build-judge.md"))
 		log := w.origin("log", "--format=%s", j.Branch)
 		for _, trip := range []int{1, 2, 3} {
 			contains(t, "log", log, fmt.Sprintf("feat: t2 for %s (cycle 1 trip %d)", w.id, trip))
@@ -501,14 +718,15 @@ func TestE2E(t *testing.T) {
 		_, err := app.Feedback(t.Context(), w.repo.Repo, w.id, "Also limit by API key.", w.deps)
 		must(t, err)
 		j := w.load()
-		eq(t, "stage", j.Stage, job.StagePlanning)
+		eq(t, "stage", j.Stage, job.StageLead)
 		eq(t, "cycle", j.Cycle, 2)
 		eq(t, "trip", j.Trip, 1)
 		eq(t, "run", w.run(), driver.Waiting)
 		j = w.load()
 		stateIs(t, j, job.StageHumanReview, job.WaitHumanReview)
 		eq(t, "cycle", j.Cycle, 2)
-		contains(t, "planner-2", w.task("planner-2"), "Inputs: "+w.paths.Feedback(1))
+		eq(t, "proof cycle", j.ProofCycle, 2)
+		contains(t, "lead-2", w.task("lead-2"), w.paths.Feedback(1))
 		w.approve()
 		eq(t, "run", w.run(), driver.Done)
 
@@ -547,7 +765,7 @@ func TestE2E(t *testing.T) {
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
 		stateIs(t, j, job.StageNeedsHuman, job.WaitFailure)
-		eq(t, "reason", j.Reason, "build made no commits ahead of main: nothing to open a PR for")
+		eq(t, "reason", j.Reason, "task T1 produced no commit")
 		eq(t, "pr create calls", len(w.ghCalls("pr", "create")), 0)
 		eq(t, "pr", j.PR, "")
 		eq(t, "opened lines", indexOf(w.activity(), "opened draft PR"), -1)
@@ -666,9 +884,9 @@ func TestTheGrill(t *testing.T) {
 		}
 		done := w.answer("Admins.")
 		eq(t, "question", done.Question, "")
-		eq(t, "stage", done.Job.Stage, job.StageTechDiscovery)
+		eq(t, "stage", done.Job.Stage, job.StageGateway)
 		contains(t, "requirements-2", w.task("requirements-2"), filepath.Join(w.paths.GrillDir, "transcript.md"))
-		eq(t, "stage", w.load().Stage, job.StageTechDiscovery)
+		eq(t, "stage", w.load().Stage, job.StageGateway)
 	})
 
 	t.Run("a long turn logs a heartbeat with its latest tool call", func(t *testing.T) {

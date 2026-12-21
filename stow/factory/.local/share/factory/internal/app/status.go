@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/job"
+	"github.com/marco-souza/nixos/stow/factory/internal/proc"
 	"github.com/marco-souza/nixos/stow/factory/internal/ui"
 )
 
@@ -18,28 +20,38 @@ const activityLines = 10
 // statusJob is a job in --json output: the v3 job plus what it needs.
 type statusJob struct {
 	job.Job
-	Hint    string `json:"hint"`
-	WhatFor string `json:"whatFor"`
+	Hint            string `json:"hint"`
+	WhatFor         string `json:"whatFor"`
+	PendingFeedback int    `json:"pendingFeedback,omitempty"`
+	Paused          bool   `json:"paused,omitempty"`
 }
 
 func toStatus(j job.Job) statusJob {
-	return statusJob{Job: j, Hint: ui.NextHint(j), WhatFor: ui.WhatFor(j)}
+	return statusJob{Job: j, Hint: ui.NextHint(j), WhatFor: ui.WhatFor(j), PendingFeedback: j.PendingFeedback, Paused: j.Paused}
 }
 
 // Status is the text `factory status` prints: every job and what it needs, or
 // one job in detail.
-func Status(repo, id string, asJSON bool, now time.Time) (string, error) {
+func Status(repo, id string, asJSON bool, now time.Time, spawners ...proc.Spawner) (string, error) {
+	var spawner proc.Spawner
+	if len(spawners) > 0 {
+		spawner = spawners[0]
+	}
 	if id != "" {
 		j, err := findJob(repo, id)
 		if err != nil {
 			return "", err
 		}
+		j = pausedStatus(j, spawner)
 		if asJSON {
 			return marshal(toStatus(j))
 		}
 		return detail(repo, j), nil
 	}
 	jobs := job.List(repo)
+	for i := range jobs {
+		jobs[i] = pausedStatus(jobs[i], spawner)
+	}
 	if asJSON {
 		out := make([]statusJob, len(jobs))
 		for i, j := range jobs {
@@ -54,7 +66,7 @@ func Status(repo, id string, asJSON bool, now time.Time) (string, error) {
 	// What to type for each job that needs the human, in table order.
 	var hints []string
 	for _, j := range jobs {
-		if ui.NeedsYou(j) {
+		if ui.NeedsYou(j) || j.Paused {
 			hints = append(hints, ui.NextLines(ui.NextHint(j))...)
 		}
 	}
@@ -62,6 +74,15 @@ func Status(repo, id string, asJSON bool, now time.Time) (string, error) {
 		out += "\n\n" + strings.Join(hints, "\n")
 	}
 	return out, nil
+}
+
+func pausedStatus(j job.Job, spawner proc.Spawner) job.Job {
+	pauser, ok := spawner.(interface{ Paused(string) bool })
+	if ok && j.Spawner == "rex" && j.WaitingFor == "" &&
+		j.Stage != job.StageDone && j.Stage != job.StageDiscarded && pauser.Paused(j.ID) {
+		j.Paused = true
+	}
+	return j
 }
 
 func marshal(v any) (string, error) {
@@ -77,6 +98,15 @@ func detail(repo string, j job.Job) string {
 		title += "  " + j.Feature
 	}
 	facts := []string{string(j.Stage), "cycle " + strconv.Itoa(j.Cycle)}
+	if j.Circuit == job.CircuitShort || j.Circuit == job.CircuitLong {
+		facts = append(facts, string(j.Circuit)+" circuit: "+j.CircuitReason)
+	}
+	if j.PendingFeedback > 0 {
+		facts = append(facts, fmt.Sprintf("%d feedback queued", j.PendingFeedback))
+	}
+	if j.StoppedReason != "" {
+		facts = append(facts, "stopped: "+ui.Headline(j.StoppedReason))
+	}
 	if j.Trip > 0 {
 		facts = append(facts, "trip "+strconv.Itoa(j.Trip))
 	}

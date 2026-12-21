@@ -1,19 +1,23 @@
 # factory
 
-One job per feature. `factory new "<feature>"` opens a requirements grill, then
-agent roles do tech discovery, design, planning, build, review and validation
-in a git worktree, and the driver opens a PR. PR comments start a new cycle.
-A job the grill settles as `Deliverable: report` (an audit, an analysis, a
-filled-in sheet) skips all that: one `reporter` agent does the work and writes
-`.factory/jobs/<job>/report.md`, with no PR.
+One job per feature. `factory new "<feature>"` grills and confirms the
+requirements in the originating chat, then automatically routes PR jobs to a
+short or long circuit. New jobs run in a labelled Rex session (`factory-<id>-<repo-hash>`):
+Rex hosts the driver and its workers, while Go owns durable state, checkpoints
+and GitHub effects. Short jobs use one implementation agent and open a ready
+PR only after evidence and checks pass. Long jobs use one discovery/design/
+planning lead, open a draft at the first reviewable push, then require
+independent review and deeper validation before requesting human review.
+Feedback is explicit and queues durably while a job runs. Reports retain their
+reporter workflow and never create a PR. Factory never merges a PR.
 
-Go, with `github.com/spf13/cobra` and `github.com/yuin/goldmark` as the only
-dependencies. The roles and the dashboard are embedded, so the binary runs on
-its own from `~/.local/bin/factory`.
+Go, with `github.com/spf13/cobra` as its only direct dependency. Role prompts
+are embedded, so the binary runs on its own from `~/.local/bin/factory`. The
+web dashboard is retired; Rex is the job console.
 
 ## Install
 
-Tools (Go, golangci-lint, lefthook, tailwindcss) are pinned in `mise.toml`.
+Tools (Go, golangci-lint and lefthook) are pinned in `mise.toml`.
 In this folder:
 
 ```sh
@@ -63,19 +67,33 @@ logs a heartbeat every 30 s (`… <job>: <role> running 2m30s, last: <tool>`).
   starts the driver when the requirements are written
 - `factory status [<id>] [--json]`: every job and what it needs; or one job
 - `factory logs <id> [<role>] [-f]`: an agent's log (default: the latest)
-- `factory approve <id>`: accept the PR, or an escalation, and go on
-- `factory feedback <id> [<note>…]`: send new PR comments and a note; new cycle
+- `factory approve <id>`: mark human review complete without merging, or
+  continue past an escalation
+- `factory feedback <id> [<note>…]`: explicitly send new PR comments and a
+  note; queue it if the driver is running
 - `factory unblock <id> <decision>…`: settle what a failed or blocked step
   stopped on: the decision goes to `decision-<k>.md`, the step runs again with
   it, and every later agent reads it. Same cycle and trip
-- `factory run <id> [--inline]`: (re)start the job's driver in the background
-  and return; retries a failed step. `--inline` drives it in this terminal
-  instead
-- `factory discard <id> [--yes]`: close the PR, delete the branch, its proof
-  branch and the worktree, and move the job folder to `.factory/archive/`, so
-  the id is free again; asks first, and refuses without `--yes` when there is
-  no terminal to ask on
-- `factory dashboard [--port <n>]`: serve the dashboard on localhost (port 8000)
+- `factory run <id> [--inline]`: retry a failed step or reopen a paused job
+  at its last checkpoint; `--inline` drives it in this terminal
+- `factory discard <id> [--yes]`: confirm, stop the Rex session, remove worker
+  and job worktrees, close the PR, delete its branches, and archive the job
+
+## Rex job console
+
+New jobs create a `factory-<id>-<repo-hash>` Rex session after the chat
+grill. One job window holds the driver and worker panes; driver output shows
+checkpoints and next actions, while worker panes show live output. Logs remain
+available through `factory logs`; `factory status`
+lists jobs and their route reason. Use the Rex session picker to reopen a job
+session, or run `factory run <id>` to recreate a session closed while work was
+running. A missing session is treated as a pause; a Rex timeout or connection
+error is not.
+
+The Rex command palette includes Factory actions for listing jobs, reopening,
+status, worker logs, approval, explicit feedback, retry, unblock and confirmed
+discard. The discard action asks for confirmation before closing the PR or
+removing work.
 
 ## Configuring a repo
 
@@ -89,9 +107,9 @@ a fresh worktree), `hooks` (`prOpened`, `qaUrl`, `qaReady`), `validators`
 `qaReadyTimeoutMin`, `qaPollSec`.
 
 `prTitle` is a PR title template with `{type}` and `{ticket}` (from the
-branch and the request) and `{summary}` (the requirements doc's title, then the
-summarizer's). An empty placeholder goes with the brackets around it. Unset,
-the summarizer titles the PR by the repo's own PR rules.
+branch and the request) and `{summary}` (the confirmed requirements title on
+Short, then the long-circuit summarizer's). An empty placeholder goes with the
+brackets around it. Unset, the summarizer follows the repo's PR rules.
 
 ```json
 {
@@ -115,16 +133,28 @@ which roles read first. It should say:
 
 In the target repo, under `.factory/` (git-excluded): `.factory/<job>/` is the
 job's worktree, and `.factory/jobs/<job>/` holds the job state (`job.json`,
-version 3), activity log, agent logs, reviews and `pr.md`. Each job's driver
-and agents are background processes (pid files in `run/`, driver output in
-`logs/driver.log`). The grill is headless turns, one question each, in
-`grill/` (a transcript and the pending question); whoever drives the CLI
-relays them to you, so you never leave that chat.
+version 3), activity log, worker logs, reviews and `pr.md`. New jobs store the
+circuit, route reason and Rex host in that v3 document; older v3 jobs without
+those optional fields remain readable and use the process host. The grill is
+headless turns, one question each, in `grill/` (a transcript and the pending
+question); whoever drives the CLI relays them to you, so you never leave that
+chat. A job's Rex session is labelled `factory-<id>-<repo-hash>`; its driver and workers
+run in labelled windows with explicit Rex resource IDs persisted under
+`run/`.
 
-- The job's documents (requirements, tech discovery, design, spec, test plan)
+- The job's documents (requirements, gateway route, tech discovery, design,
+  spec and test plan)
   live in `.factory/jobs/<id>/docs/`. They are never committed or pushed.
 - Proof files go to a `factory-proof/<id>` ref that carries only proof files.
-- The PR opens at the first build push, not before.
+- A short PR opens ready only after the implementation evidence and required
+  checks pass; it never opens an early draft.
+- A long PR opens as a draft at its first reviewable push, and stays draft
+  until review, evidence, checks and validation all pass.
+- Feedback sent during a run is stored in `feedback-queue/` and applied once
+  at the next safe checkpoint. Comments alone never alter the job.
+- Closing the job's Rex session stops its driver and workers. `factory run`
+  reopens a missing session and resumes from saved state; Rex connection errors
+  are not treated as confirmed closure.
 - Each agent run gets its own scratch folder, `run/<role>-<n>.sh.tmp`, as its
   `TMPDIR` (with `PLAYWRIGHT_MCP_OUTPUT_DIR` in it). The run script deletes it
   when the agent exits, because agents can't run `rm -rf`.
@@ -144,10 +174,11 @@ is missing.
 
 ## Roles
 
-`roles/*.md`: one prompt per role (`requirements`, `access-checker`, `planner`,
-`builder-<specialist>`, `reviewer-<lens>`, `validator-<kind>`, judges, `summarizer`,
-`reporter`, …), embedded with `go:embed`. `_common.md` and `_builder.md` are
-shared preambles. Role files hold nothing repo-specific.
+`roles/*.md` are embedded with `go:embed`. New PR jobs use `gateway` and then
+one of two circuits: `builder-general` for short work, or `lead`,
+`builder-<specialist>`, reviewers and validators for long work. `_common.md`
+and `_builder.md` are shared preambles. Older role prompts remain for saved
+v3 jobs already in the legacy pipeline. Role files hold nothing repo-specific.
 
 Claude roles inherit your MCP servers (tickets, Slack, docs), so the grill and
 the research roles can read what the request points to; `--permission-mode
@@ -182,8 +213,6 @@ page, and a doc role should read a doc from the job folder.
 
 ```sh
 mise run check   # go mod tidy -diff, golangci-lint fmt --diff, go vet, golangci-lint run, go test -race ./...
-mise run demo    # seeded demo dashboard with fake deps, on localhost:8000
-mise run css     # rebuild internal/dashboard/static/app.css (tailwind + daisyUI)
 ```
 
 `lefthook.yml` at the repo root runs fmt and lint on commit and the tests on
@@ -204,7 +233,7 @@ repo (this matters inside git hooks).
 Layout: `cmd/factory` is a thin `main` that calls `os.Exit(cli.Execute(...))`;
 everything else is under `internal/`.
 
-- **Dependencies**: cobra and goldmark only. Stdlib first.
+- **Dependencies**: cobra only. Stdlib first.
 - **Dependency injection**: `deps.Deps` (`internal/deps`, built by
   `app.MakeDeps`) holds the runner, spawner, git, gh, roles, clock, logger and
   the path of the factory binary (`Self`). Tests swap them; `CommandFor`
@@ -216,38 +245,18 @@ everything else is under `internal/`.
   `machine.CommandError` is exit 1 / HTTP 400, `job.LockError` is exit 1 /
   409, anything else exit 1 / 500. Wrap with `%w` and context.
 - **Failure reasons**: `proc.ExitError` keeps the last 20 non-empty lines of
-  the output. `ui.Headline(reason)` is the first line, for one-line places
-  (status table, activity log, notification, PR headline, dashboard card); the
-  full text shows in `factory status <id>`, the dashboard drawer, `driver.log`
-  and the PR decision block.
+  the output. `ui.Headline(reason)` is the first line in one-line places
+  (status table, activity log, notification and PR headline); full text shows
+  in `factory status <id>`, the Rex driver log and the PR decision block.
 - **Persistence**: JSON written to `<file>.tmp` and renamed.
 - **Concurrency**: the driver's per-job state is a `run` struct; change it
   only through `update` and read it through `snapshot`. `machine.Route` and
   `Apply` take a `job.Job` by value and work on a `Clone()`.
-- **Processes**: each agent script runs in its own session (`Setsid`), is
-  reaped by `go cmd.Wait()`, and is killed by process group. Files that use
-  those calls carry `//go:build unix`.
-- **Signals**: the CLI and `run --here` keep Go's defaults; only `dashboard`
-  shuts down gracefully.
+- **Processes**: legacy jobs use process groups; new jobs use explicit Rex
+  session and block IDs. Rex errors are treated as unknown, never as proof a
+  worker or session closed. Files using Unix process groups carry
+  `//go:build unix`.
+- **Signals**: the CLI and `run --here` keep Go's defaults.
 - **Output**: human lines go to injected writers through `ui.Paint` or
   `ui.PaintTo`. Color has one rule, `tail.UseColor(w)`: `NO_COLOR` and
   `FORCE_COLOR`, else whether `w` is a terminal. No `slog`.
-- **Dashboard**: `html/template`, htmx, Tailwind and daisyUI, vendored and
-  pinned; Markdown through goldmark: raw HTML shows as escaped text, and a
-  link whose destination isn't http(s), `mailto:`, relative or `#` shows as
-  its label, and an email address is a `mailto:` link.
-  A link's destination is judged after goldmark resolves its escapes and
-  entities, and every link opens in a new tab.
-  A polled fragment carries a `sig`, a hash of the data it shows, and the
-  same `sig` gets a 204, so htmx swaps nothing and focus and scroll stay.
-  Every focusable control in a polled region has an id unique in the page,
-  so htmx restores focus after a swap. A poll list swaps its children, never
-  its scroller. Small labels such as verdict chips are daisyUI badges.
-  The board is laid out like Fizzy: Needs you in the middle, never shut,
-  Discarded to its left like Fizzy's Not Now, and the pipeline lanes and Done
-  to its right, all pills, one open at a time.
-  The open one is the `lane` cookie, which the server reads, so a poll
-  renders it. The new-job card tops Needs you and opens a dialog that starts
-  `factory new` through `Spawner.Detach`, with its output in `.factory/new/`,
-  shown as a starting card until its job is on the board. A card's stamp is
-  the last stage line of its `activity.log`.

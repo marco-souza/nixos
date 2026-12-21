@@ -149,6 +149,86 @@ func TestConcurrentUpdatesDoNotRace(t *testing.T) {
 	}
 }
 
+func TestProofsResetAfterFeedbackChangesCycle(t *testing.T) {
+	r := newTestRun(t, &fakeRunner{})
+	j := r.snapshot()
+	j.Cycle, j.ProofCycle = 2, 1
+	if err := job.Save(r.paths.JobFile, &j, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.update(func(current *job.Job) { *current = j })
+	if err := os.MkdirAll(r.paths.ProofDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(r.paths.ProofDir, "ac1-old.txt")
+	if err := os.WriteFile(old, []byte("stale proof"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.resetProofsForNewCycle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Fatalf("stale proof remains: %v", err)
+	}
+	if got := r.snapshot().ProofCycle; got != 2 {
+		t.Fatalf("proof cycle = %d, want 2", got)
+	}
+}
+
+func TestQueuedFeedbackAppliesAtCheckpoint(t *testing.T) {
+	r := newTestRun(t, &fakeRunner{})
+	j := r.snapshot()
+	j.Stage, j.WaitingFor, j.Circuit = job.StageBuild, "", job.CircuitShort
+	j.Trip, j.Trips = 1, []job.TripRecord{{Cycle: 1, Trip: 1}}
+	if err := job.Save(r.paths.JobFile, &j, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_ = r.update(func(current *job.Job) { *current = j })
+	if err := os.MkdirAll(r.paths.FeedbackQueueDir(), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	queued := r.paths.PendingFeedback(2)
+	if err := os.WriteFile(queued, []byte("# Feedback 2 for j1\n\n## Note\n\nFix the edge case.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.applyQueuedFeedback(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := r.snapshot()
+	if got.Stage != job.StageBuild || got.Cycle != 2 || got.FeedbackCount != 2 || got.ReasonFile != r.paths.Feedback(2) {
+		t.Fatalf("after applying queued feedback: %+v", got)
+	}
+	if _, err := os.Stat(queued); !os.IsNotExist(err) {
+		t.Fatalf("queue item remains after durable apply: %v", err)
+	}
+	text, err := os.ReadFile(r.paths.Feedback(2))
+	if err != nil || !strings.Contains(string(text), "Fix the edge case.") {
+		t.Fatalf("applied feedback file = %q, err = %v", text, err)
+	}
+}
+
+type stuckSpawner struct{}
+
+func (stuckSpawner) Start(context.Context, proc.SpawnRequest) error { return nil }
+func (stuckSpawner) IsAlive(string, string) bool                    { return true }
+func (stuckSpawner) Kill(string, string)                            {}
+func (stuckSpawner) KillAgents(string)                              {}
+func (stuckSpawner) RespawnDriver(string, string, string) error     { return nil }
+
+func TestStopLeftoversRefusesUnconfirmedClosure(t *testing.T) {
+	r := newTestRun(t, &fakeRunner{})
+	r.deps.Spawner = stuckSpawner{}
+	if err := r.update(func(j *job.Job) { j.Running = []string{"worker-1"} }); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.stopLeftovers(); err == nil {
+		t.Fatal("continued despite uncertain worker closure")
+	}
+	if got := r.snapshot().Running; !slices.Equal(got, []string{"worker-1"}) {
+		t.Fatalf("running workers cleared without confirmation: %v", got)
+	}
+}
+
 func TestRenderTitle(t *testing.T) {
 	tests := []struct {
 		tmpl string

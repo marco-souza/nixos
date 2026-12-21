@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/marco-souza/nixos/stow/factory/internal/proc"
 )
@@ -99,8 +100,22 @@ type DraftPR struct {
 
 // CreateDraftPR opens a draft PR and returns its URL.
 func (h *GitHub) CreateDraftPR(ctx context.Context, o DraftPR) (string, error) {
-	out, err := h.gh(ctx, "pr", "create", "--draft", "--assignee", "@me", "--head", o.Branch, "--base", o.Base,
+	return h.createPR(ctx, o, true)
+}
+
+// CreateReadyPR opens a PR ready for review and returns its URL.
+func (h *GitHub) CreateReadyPR(ctx context.Context, o DraftPR) (string, error) {
+	return h.createPR(ctx, o, false)
+}
+
+func (h *GitHub) createPR(ctx context.Context, o DraftPR, draft bool) (string, error) {
+	args := []string{"pr", "create"}
+	if draft {
+		args = append(args, "--draft")
+	}
+	args = append(args, "--assignee", "@me", "--head", o.Branch, "--base", o.Base,
 		"--title", o.Title, "--body-file", o.BodyFile)
+	out, err := h.gh(ctx, args...)
 	if err != nil {
 		return "", err
 	}
@@ -128,6 +143,18 @@ func (h *GitHub) EditBody(ctx context.Context, pr, bodyFile string) error {
 func (h *GitHub) EditTitle(ctx context.Context, pr, title string) error {
 	_, err := h.gh(ctx, "pr", "edit", pr, "--title", title)
 	return err
+}
+
+// IsDraft reports whether pr is still a draft.
+func (h *GitHub) IsDraft(ctx context.Context, pr string) (bool, error) {
+	out, err := h.ghTrim(ctx, "pr", "view", pr, "--json", "isDraft", "-q", ".isDraft")
+	if err != nil {
+		return false, err
+	}
+	if out != "true" && out != "false" {
+		return false, fmt.Errorf("parse pull request draft state %q", out)
+	}
+	return out == "true", nil
 }
 
 // Ready marks pr ready for review.
@@ -252,8 +279,17 @@ func (h *GitHub) CommentsSince(ctx context.Context, pr, sinceISO string) ([]PRCo
 		all = append(all, PRComment{Author: c.User.login(), Body: c.Body, Path: c.Path, Line: line, CreatedAt: c.CreatedAt})
 	}
 	all = slices.DeleteFunc(all, func(c PRComment) bool {
-		return strings.TrimSpace(c.Body) == "" || c.CreatedAt == "" || (sinceISO != "" && c.CreatedAt <= sinceISO)
+		return strings.TrimSpace(c.Body) == "" || c.CreatedAt == "" || (sinceISO != "" && atOrBefore(c.CreatedAt, sinceISO))
 	})
 	slices.SortStableFunc(all, func(a, b PRComment) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
 	return all, nil
+}
+
+func atOrBefore(created, since string) bool {
+	createdAt, createdErr := time.Parse(time.RFC3339Nano, created)
+	sinceAt, sinceErr := time.Parse(time.RFC3339Nano, since)
+	if createdErr != nil || sinceErr != nil {
+		return created <= since
+	}
+	return !createdAt.After(sinceAt)
 }

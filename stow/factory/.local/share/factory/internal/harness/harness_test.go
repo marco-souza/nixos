@@ -172,7 +172,7 @@ func TestTaskPrompt(t *testing.T) {
 		"Job folder: /r/.factory/jobs/j1",
 		"Cycle: 2  Trip: 3",
 		"Base: main",
-		"Docs: requirements=/r/.factory/jobs/j1/docs/requirements.md, tech-discovery=/r/.factory/jobs/j1/docs/tech-discovery.md, design=/r/.factory/jobs/j1/docs/design.md, spec=/r/.factory/jobs/j1/docs/spec.md, test-plan=/r/.factory/jobs/j1/docs/test-plan.md",
+		"Docs: requirements=/r/.factory/jobs/j1/docs/requirements.md, gateway=/r/.factory/jobs/j1/docs/gateway.md, tech-discovery=/r/.factory/jobs/j1/docs/tech-discovery.md, design=/r/.factory/jobs/j1/docs/design.md, spec=/r/.factory/jobs/j1/docs/spec.md, test-plan=/r/.factory/jobs/j1/docs/test-plan.md",
 		"Assignment: Task T1",
 		"Output: /r/.factory/jobs/j1/trip-3/build.md",
 	}, "\n")

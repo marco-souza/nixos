@@ -60,9 +60,17 @@ func (p Paths) DiscoveryReview(n int) string {
 	return filepath.Join(p.JobDir, fmt.Sprintf("discovery-review-%d.md", n))
 }
 
-// Feedback is the file of feedback k.
+// Feedback is the applied file of feedback k.
 func (p Paths) Feedback(k int) string {
 	return filepath.Join(p.JobDir, fmt.Sprintf("feedback-%d.md", k))
+}
+
+// FeedbackQueueDir holds feedback waiting for a safe driver checkpoint.
+func (p Paths) FeedbackQueueDir() string { return filepath.Join(p.JobDir, "feedback-queue") }
+
+// PendingFeedback is the queued file of feedback k.
+func (p Paths) PendingFeedback(k int) string {
+	return filepath.Join(p.FeedbackQueueDir(), fmt.Sprintf("feedback-%d.md", k))
 }
 
 // Decision is the file of decision k.
@@ -71,7 +79,13 @@ func (p Paths) Decision(k int) string {
 }
 
 // DocKinds are the job's docs, in the order the Docs line lists them.
-var DocKinds = []string{"requirements", "tech-discovery", "design", "spec", "test-plan"}
+var DocKinds = []string{"requirements", "gateway", "tech-discovery", "design", "spec", "test-plan"}
 
 // Doc is the job's doc of the given kind, such as "requirements".
 func (p Paths) Doc(kind string) string { return filepath.Join(p.DocsDir, kind+".md") }
+
+// RexSession holds the ID of the job's Rex session.
+func (p Paths) RexSession() string { return filepath.Join(p.RunDir, "rex.session") }
+
+// RexBlock holds the Rex block ID for a driver or worker window.
+func (p Paths) RexBlock(window string) string { return filepath.Join(p.RunDir, window+".block") }

@@ -86,6 +86,9 @@ func judgeFile(j job.Job) string {
 // WhatFor is what the human needs to do for a waiting job; "" when it needs
 // nothing.
 func WhatFor(j job.Job) string {
+	if j.Paused {
+		return "Paused in Rex at " + string(j.Stage)
+	}
 	switch j.Stage {
 	case job.StageRequirements:
 		return "Answer the grill questions"
@@ -124,10 +127,13 @@ func WhatFor(j job.Job) string {
 	return ""
 }
 
-// NextHint is the command(s) to type next. The CLI, the driver window and
-// the dashboard share it. It is "" when nothing is next.
+// NextHint is the command(s) to type next. The CLI and Rex console share it.
+// It is "" when nothing is next.
 func NextHint(j job.Job) string {
 	id := j.ID
+	if j.Paused {
+		return "factory run " + id + " to reopen and resume"
+	}
 	respond := fmt.Sprintf("factory approve %s   or   factory feedback %s \"…\"", id, id)
 	switch j.Stage {
 	case job.StageRequirements:
@@ -274,10 +280,10 @@ func PRNumber(pr string) string {
 	return "#?"
 }
 
-// rank puts needs-you rows first, then running, then done or discarded.
+// rank puts needs-you and paused rows first, then running, then done or discarded.
 func rank(j job.Job) int {
 	switch {
-	case NeedsYou(j):
+	case j.Paused || NeedsYou(j):
 		return 0
 	case j.Stage == job.StageDone || j.Stage == job.StageDiscarded:
 		return 2
@@ -297,7 +303,9 @@ func StatusTable(jobs []job.Job, now time.Time) string {
 	rows := make([]row, len(sorted))
 	for i, j := range sorted {
 		waiting := "-"
-		if NeedsYou(j) {
+		if j.Paused {
+			waiting = "paused"
+		} else if NeedsYou(j) {
 			label, ok := waitingLabel[j.WaitingFor]
 			if !ok {
 				label = string(j.WaitingFor)
@@ -311,7 +319,11 @@ func StatusTable(jobs []job.Job, now time.Time) string {
 		if j.Trip > 0 {
 			trip = fmt.Sprint(j.Trip)
 		}
-		rows[i] = row{NeedsYou(j), []string{j.ID, string(j.Stage), trip, waiting, PRNumber(j.PR), Ago(j.CreatedAt, now)}}
+		stage := string(j.Stage)
+		if j.Paused {
+			stage = "paused " + stage
+		}
+		rows[i] = row{NeedsYou(j) || j.Paused, []string{j.ID, stage, trip, waiting, PRNumber(j.PR), Ago(j.CreatedAt, now)}}
 	}
 	widths := make([]int, len(header))
 	for c, h := range header {

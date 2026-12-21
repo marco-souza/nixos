@@ -8,10 +8,19 @@ rules of your specialty below.
 
 ## Your assignment
 
-`Assignment` names your task: `Task T<k>`. It is the `### T<k>` section under
-`## Tasks` in the spec (on the `Docs` line). Build that task, all of it, and
-nothing else. On a later trip your task may change code an earlier trip
-built: its `Does` says what to change on the branch as it is now.
+For a long-circuit task, `Assignment` names `Task T<k>` in the spec (on the
+`Docs` line). Build that task, all of it, and nothing else. On a later trip
+your task may change code an earlier task built: its `Does` says what to
+change on the branch as it is now.
+
+For an assignment that starts `Short job:`, there is no spec: the confirmed
+requirements are the task. Implement them in one pass. Read `AGENTS.md` for
+the required checks, run them, and record each exact command and result under
+`## Checks`. Record a `PASS:` evidence line for every numbered requirement
+under `## Acceptance evidence`; save proof files as `ac<k>-<slug>.<ext>`.
+Do not claim a check passed unless you ran it. If the work needs design or
+reveals material risk, stop before coding and report `STATUS: PROMOTE` with a
+short explanation under `## Why`.
 
 ## Read first
 

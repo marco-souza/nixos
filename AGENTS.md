@@ -13,7 +13,7 @@ add a machine. Read it first.
 | `modules/nixos/common.nix`   | Base for every NixOS host: user, shell, services                |
 | `modules/nixos/desktop.nix`  | COSMIC desktop, audio, bluetooth, GUI apps                      |
 | `hosts/<name>/`              | `default.nix` + `hardware-configuration.nix` for each machine   |
-| `stow/factory/`              | The factory CLI (Go), its roles and dashboard                   |
+| `stow/factory/`              | The Factory CLI (Go), its roles and Rex job console              |
 | `stow/<package>/`            | Dotfiles. Each package mirrors `$HOME` (`stow/zsh/.zshrc` → `~/.zshrc`) |
 | `stow.sh`                    | Wrapper around `stow` (`./stow.sh restow zsh`)                  |
 | `Makefile`                   | `switch`, `build`, `diff`, `update`, `check`, `install`, `mac`, `hardware` |
@@ -36,9 +36,9 @@ agents. The factory lives in `stow/factory/`; the `factory` skill only wraps its
 
 Nix fetches everything it needs on evaluation. `make install` sets up the git
 hooks and the factory toolchain; the machine setup runs it after stowing.
-`stow/factory` is Go: mise provides the toolchain (Go, golangci-lint, lefthook,
-tailwindcss, pinned in its `mise.toml`) and `mise run install` builds the
-binary. To check the install, run it with `FACTORY_BIN_DIR` set to a temp
+`stow/factory` is Go: mise provides the toolchain (Go, golangci-lint and
+lefthook, pinned in its `mise.toml`) and `mise run install` builds the binary.
+To check the install, run it with `FACTORY_BIN_DIR` set to a temp
 folder: `d=$(mktemp -d) && FACTORY_BIN_DIR="$d" mise run install && "$d/factory" --help`.
 
 The symlinks in `$HOME` (`~/.claude/skills/factory`,
@@ -67,11 +67,11 @@ links, paths and names.
 
 Known failures on `main`: none.
 
-There is no dev server. The one web UI is the factory dashboard
-(`stow/factory/.local/share/factory/internal/dashboard/`), served on
-`localhost` by `factory dashboard`. For UI checks during development run
-`mise run demo` in the package folder: it seeds fake jobs and serves them with
-fake deps. Only open it in a browser if your change touches it.
+There is no dev server or web dashboard. Factory jobs run in Rex sessions
+labelled `factory-<id>-<repo-hash>`; the Rex command palette has the operator actions.
+Every Rex integration or console-contract change needs fake Rex tests and a
+real-app smoke test for session close/reopen, live worker output and operator
+actions.
 
 ## Blueprint
 

@@ -4,11 +4,14 @@ package driver
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -80,6 +83,22 @@ func (r *run) note(line string) {
 	r.deps.Log(r.job.ID + ": " + line)
 }
 
+// reportStatus emits Rex's standard terminal status sequence only inside a
+// Rex block; ordinary CLI output and logs stay clean.
+func (r *run) reportStatus(state, message string) {
+	if os.Getenv("REX_BLOCK") == "" {
+		return
+	}
+	message = strings.Map(func(ch rune) rune {
+		if ch < 0x20 || ch >= 0x7f && ch <= 0x9f {
+			return -1
+		}
+		return ch
+	}, message)
+	encoded := base64.StdEncoding.EncodeToString([]byte(message))
+	r.deps.Log(fmt.Sprintf("\x1b]7501;state=%s:app=factory:id=%s:msg=%s\x1b\\", state, r.snapshot().ID, encoded))
+}
+
 func (r *run) limits() machine.Limits {
 	return machine.Limits{MaxTrips: r.cfg.MaxTrips, MaxDiscoveryLoops: r.cfg.MaxDiscoveryLoops}
 }
@@ -95,17 +114,156 @@ func Run(ctx context.Context, repo, id string, d deps.Deps) (Result, error) {
 		return "", err
 	}
 	defer release()
+	r.reportStatus("working", "Running the "+string(r.snapshot().Stage)+" checkpoint.")
 	if err := r.stopLeftovers(); err != nil {
+		r.reportStatus("error", ui.Headline(err.Error()))
 		return "", err
 	}
 	moved := false
-	for !machine.IsWaiting(r.snapshot()) {
+	for {
+		if err := r.applyQueuedFeedback(ctx); err != nil {
+			r.reportStatus("error", ui.Headline(err.Error()))
+			return "", err
+		}
+		if err := r.resetProofsForNewCycle(ctx); err != nil {
+			r.reportStatus("error", ui.Headline(err.Error()))
+			return "", err
+		}
+		if machine.IsWaiting(r.snapshot()) {
+			break
+		}
 		if err := r.step(ctx); err != nil {
+			if ctx.Err() != nil {
+				r.reportStatus("idle", "Driver interrupted; completed checkpoints are preserved.")
+			} else {
+				r.reportStatus("error", ui.Headline(err.Error()))
+			}
 			return "", err
 		}
 		moved = true
 	}
 	return r.stop(ctx, moved), nil
+}
+
+var queuedFeedbackName = regexp.MustCompile(`^feedback-(\d+)\.md$`)
+
+func (r *run) applyQueuedFeedback(ctx context.Context) error {
+	entries, err := os.ReadDir(r.paths.FeedbackQueueDir())
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	type queued struct {
+		k    int
+		file string
+	}
+	var pending []queued
+	for _, entry := range entries {
+		m := queuedFeedbackName.FindStringSubmatch(entry.Name())
+		if entry.IsDir() || m == nil {
+			continue
+		}
+		k, err := strconv.Atoi(m[1])
+		if err == nil {
+			pending = append(pending, queued{k, filepath.Join(r.paths.FeedbackQueueDir(), entry.Name())})
+		}
+	}
+	slices.SortFunc(pending, func(a, b queued) int { return a.k - b.k })
+	j := r.snapshot()
+	var active []queued
+	for _, q := range pending {
+		if q.k <= j.FeedbackCount {
+			_ = os.Remove(q.file) // a previous save committed before cleanup
+			continue
+		}
+		active = append(active, q)
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	var parts []string
+	last := j.FeedbackCount
+	for _, q := range active {
+		data, err := os.ReadFile(q.file)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, strings.TrimSpace(string(data)))
+		last = max(last, q.k)
+	}
+	file := r.paths.Feedback(last)
+	text := strings.Join(parts, "\n\n---\n\n") + "\n"
+	if err := writeAtomic(file, []byte(text)); err != nil {
+		return err
+	}
+	if j.PR != "" {
+		isDraft, err := r.deps.GH.IsDraft(ctx, j.PR)
+		if err != nil {
+			return err
+		}
+		if !isDraft {
+			if err := r.deps.GH.ToDraft(ctx, j.PR); err != nil {
+				return err
+			}
+		}
+	}
+	next, err := machine.Apply(j, machine.Command{Kind: machine.CmdFeedback, File: file}, r.deps.Now())
+	if err != nil {
+		return err
+	}
+	next.FeedbackCount = last
+	next.Running = []string{}
+	if err := r.update(func(current *job.Job) { *current = next }); err != nil {
+		return err
+	}
+	for _, q := range active {
+		_ = os.Remove(q.file)
+	}
+	fresh, err := job.Load(r.paths.JobFile)
+	if err != nil {
+		return err
+	}
+	if err := r.update(func(current *job.Job) { current.PendingFeedback = fresh.PendingFeedback }); err != nil {
+		return err
+	}
+	r.note(fmt.Sprintf("applied %d queued feedback item(s) at a safe checkpoint", len(active)))
+	r.updatePR(ctx)
+	return nil
+}
+
+func (r *run) resetProofsForNewCycle(ctx context.Context) error {
+	j := r.snapshot()
+	if j.ProofCycle >= j.Cycle {
+		return nil
+	}
+	entries, err := os.ReadDir(r.paths.ProofDir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(r.paths.ProofDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	if err := r.update(func(current *job.Job) { current.ProofCycle = current.Cycle }); err != nil {
+		return err
+	}
+	r.note(fmt.Sprintf("cleared old proof for cycle %d; new evidence is required", j.Cycle))
+	r.updatePR(ctx)
+	return nil
+}
+
+func writeAtomic(file string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+		return err
+	}
+	tmp := file + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil { //nolint:gosec // file is under the validated job folder
+		return err
+	}
+	return os.Rename(tmp, file)
 }
 
 // step runs the current stage, routes its outcome, saves, logs and updates
@@ -144,6 +302,7 @@ func (r *run) stop(ctx context.Context, moved bool) Result {
 	j := r.snapshot()
 	switch j.Stage {
 	case job.StageDiscarded:
+		r.reportStatus("idle", "Job discarded.")
 		return Discarded
 	case job.StageDone:
 		line := j.ID + ": done"
@@ -151,6 +310,7 @@ func (r *run) stop(ctx context.Context, moved bool) Result {
 			line += " " + j.PR
 		}
 		r.deps.Log(line)
+		r.reportStatus("done", "Human review approved; Factory did not merge the PR.")
 		return Done
 	}
 	why := ui.WhatFor(j)
@@ -161,6 +321,7 @@ func (r *run) stop(ctx context.Context, moved bool) Result {
 		r.deps.Notify(ctx, j.ID+" needs you", why)
 	}
 	r.deps.Log(j.ID + ": " + why)
+	r.reportStatus("blocked", why)
 	if j.Stage == job.StageNeedsHuman && j.WaitingFor == job.WaitFailure && j.Reason != "" {
 		// A background driver's log is all there is: keep the whole reason in it.
 		r.deps.Log(j.ID + ": " + j.Reason)
@@ -179,8 +340,12 @@ func (r *run) stopLeftovers() error {
 		return nil
 	}
 	for _, w := range j.Running {
+		wasAlive := r.deps.Spawner.IsAlive(j.ID, w)
+		r.deps.Spawner.Kill(j.ID, w)
 		if r.deps.Spawner.IsAlive(j.ID, w) {
-			r.deps.Spawner.Kill(j.ID, w)
+			return fmt.Errorf("cannot confirm worker %s stopped; refusing to start a duplicate", w)
+		}
+		if wasAlive {
 			r.note("stopped " + w + ", left running by an earlier driver")
 		}
 	}
@@ -193,6 +358,8 @@ func detail(o machine.Outcome, next job.Job) string {
 	switch {
 	case o.Kind == machine.OutcomeFailed:
 		parts = append(parts, ui.Headline(o.Reason))
+	case o.Stage == job.StageGateway:
+		parts = append(parts, string(next.Circuit)+": "+next.CircuitReason)
 	case o.Stage == job.StageReview || o.Stage == job.StageValidation:
 		if n := len(next.Trips); n > 0 {
 			rec := next.Trips[n-1].Reviews
@@ -201,6 +368,8 @@ func detail(o machine.Outcome, next job.Job) string {
 			}
 			parts = append(parts, verdicts(rec))
 		}
+	case o.Verdict == "PROMOTE" || o.Verdict == "REPLAN":
+		parts = append(parts, o.Verdict+": "+ui.Headline(o.Reason))
 	case o.Verdict != "":
 		if o.ReworkStep != "" {
 			parts = append(parts, o.Verdict+" "+string(o.ReworkStep))

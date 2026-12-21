@@ -20,7 +20,7 @@ nixos/
 ├── stow/                            # Dotfiles managed by GNU Stow
 │   ├── claude/.claude/              # Claude Code config, skills, plugins
 │   ├── cosmic/.config/cosmic/       # COSMIC desktop settings
-│   ├── factory/.local/              # Factory CLI (`factory`, Go), roles, dashboard
+│   ├── factory/.local/              # Factory CLI (`factory`, Go), roles, Rex console
 │   ├── mise/.config/mise/           # Tool version manager
 │   ├── pi/.pi/                      # Pi coding agent config + skills
 │   ├── rex/.config/rex/             # Rex terminal config (init.lua)
@@ -47,7 +47,7 @@ nixos/
 | -------- | ------------------------------------- |
 | `claude`  | Claude Code settings, skills + plugin marketplace |
 | `cosmic`  | COSMIC compositor settings (focus-follows-cursor off, so fullscreen holds) |
-| `factory` | Factory CLI: feature to reviewed PR with agent roles + dashboard (Go; install with `mise run install`, needs `~/.local/bin` on PATH) |
+| `factory` | Go CLI for short/long Rex workflows (install with `mise run install`) |
 | `mise`    | Tool versions: pi, claude-code, bun, deno, odin |
 | `pi`      | Pi coding agent + skills |
 | `rex`     | Rex terminal config (`init.lua` keybindings) |

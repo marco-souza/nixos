@@ -28,6 +28,10 @@ func newFeedbackCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if j.FeedbackQueued {
+				cmd.Println(app.Ok(fmt.Sprintf("queued feedback for %s; it will apply at the next safe checkpoint", j.ID)))
+				return nil
+			}
 			cmd.Println(app.Ok(fmt.Sprintf("sent %s; cycle %d starts at %s", rel(repo, j.ReasonFile), j.Cycle, j.Stage)))
 			printNext(cmd, j)
 			return nil

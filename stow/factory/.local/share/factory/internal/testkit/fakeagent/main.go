@@ -113,6 +113,14 @@ func (a *agent) content(output string) (string, error) {
 	switch {
 	case role == "requirements":
 		return a.requirements()
+	case role == "gateway":
+		circuit := a.sc.Setting("circuit")
+		if circuit == "" {
+			circuit = "long"
+		}
+		return "ROUTE: " + strings.ToUpper(circuit) + "\n\n## Reason\nThe fake route is configured by the test scenario.\n", nil
+	case role == "lead":
+		return a.lead()
 	case role == "access-checker":
 		return a.access()
 	case role == "reporter":
@@ -207,22 +215,92 @@ func (a *agent) judged(fallback, why string) (string, error) {
 	return "VERDICT: " + word + "\n\n" + why + "\n" + questions, nil
 }
 
+func (a *agent) lead() (string, error) {
+	assignment, err := a.field("Assignment")
+	if err != nil {
+		return "", err
+	}
+	paths := regexp.MustCompile(`Write the discovery to (.+\.md), the design to (.+\.md), and the task spec to (.+\.md)\. Do not ask about routing`).FindStringSubmatch(assignment)
+	if paths == nil {
+		return "", fmt.Errorf("lead: unexpected assignment %q", assignment)
+	}
+	files := []struct{ path, text string }{
+		{paths[1], "# Tech discovery\n\n## Findings\n- One relevant module.\n\n## Risks\n- None found.\n"},
+		{paths[2], "# Design\n\n## Approach\nImplement the bounded change.\n\n## Alternatives\nKeep the existing behavior.\n\n## Questions for the human\nNone.\n"},
+	}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f.path), 0o750); err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(f.path, []byte(f.text), 0o600); err != nil {
+			return "", err
+		}
+	}
+	return a.spec()
+}
+
 func (a *agent) spec() (string, error) {
 	job, _ := a.field("Job")
-	return "# Spec for " + job + "\n\n## Acceptance criteria\n1. Requests over the limit get a 429.\n2. The limit is configurable.\n\n" +
-		"## Tasks\n### T1 Limiter middleware\nSpecialist: backend\n\n### T2 Settings page\nSpecialist: frontend\n\nLenses: product, code, security\n\n## Run\nT1, T2\n", nil
+	criteria := "1. Requests over the limit get a 429.\n2. The limit is configurable."
+	tasks := "### T1 Limiter middleware\nSpecialist: backend\n\n### T2 Settings page\nSpecialist: frontend"
+	run := "Run: T1, T2"
+	switch {
+	case a.sc.Setting("waves") != "":
+		criteria += "\n3. The result is recorded."
+		tasks += "\n\n### T3 Record result\nSpecialist: general"
+		run = "Wave 1: T1, T2\nWave 2: T3"
+	case a.sc.Setting("parallel") != "" && !strings.Contains(a.task, "parallel-conflict.md"):
+		run = "Wave 1: T1, T2"
+	}
+	return "# Spec for " + job + "\n\n## Acceptance criteria\n" + criteria + "\n\n" +
+		"## Tasks\n" + tasks + "\n\nLenses: product, code, security\n\n## Run\n" + run + "\n", nil
 }
 
 var taskID = regexp.MustCompile(`^Task (T\d+)$`)
 
 func (a *agent) build(output string) (string, error) {
 	assignment, _ := a.field("Assignment")
+	if strings.HasPrefix(assignment, "Short job:") {
+		if a.sc.Setting("noCommit") == "" {
+			if err := a.commit("T1", filepath.Join("src", "t1.txt")); err != nil {
+				return "", err
+			}
+			jobDir, _ := a.field("Job folder")
+			proof := filepath.Join(jobDir, "proof")
+			if err := os.MkdirAll(proof, 0o750); err != nil {
+				return "", err
+			}
+			if err := os.WriteFile(filepath.Join(proof, "ac1-requirement.txt"), []byte("requirement 1 passed\n"), 0o600); err != nil {
+				return "", err
+			}
+		}
+		if a.sc.Setting("promote") != "" {
+			return "STATUS: PROMOTE\n\n## Why\nThe change needs a design decision.\n", nil
+		}
+		checks := "\n## Checks\n- PASS: go test ./...\n"
+		if a.sc.Setting("missingCheck") != "" {
+			checks = ""
+		}
+		return "STATUS: READY\n\n## Acceptance evidence\n1. PASS: implemented requirement 1\n" + checks + "\n## T1: Whole request (general)\nImplemented and self-checked.\n", nil
+	}
 	m := taskID.FindStringSubmatch(assignment)
 	if m == nil {
 		return "", fmt.Errorf("builder: unexpected assignment %q", assignment)
 	}
 	id := m[1]
+	if a.sc.Setting("waves") != "" && id == "T3" {
+		worktree, _ := a.field("Worktree")
+		worktree = strings.TrimSuffix(worktree, " (your working directory)")
+		for _, prior := range []string{"T1", "T2"} {
+			if _, err := os.Stat(filepath.Join(worktree, "src", strings.ToLower(prior)+".txt")); err != nil {
+				return "", fmt.Errorf("dependent task started before %s was integrated", prior)
+			}
+		}
+	}
 	file := filepath.Join("src", strings.ToLower(id)+".txt")
+	if a.sc.Setting("overlap") != "" {
+		file = filepath.Join("src", "shared.txt")
+	}
 	if a.sc.Setting("noCommit") == "" {
 		if err := a.commit(id, file); err != nil {
 			return "", err
