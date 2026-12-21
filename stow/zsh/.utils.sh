@@ -10,7 +10,7 @@ ak() {
 
 # Workon (rex)
 workon() {
-  destination=$1
+  destination="$PWD/$1"
 
   if [ ! -d "$destination" ]; then
     # Do not exists, set up a new project

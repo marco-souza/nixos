@@ -1,6 +1,6 @@
 {
   "defaultProvider": "mongodb-ai-gateway",
-  "defaultModel": "gpt-6-luna",
+  "defaultModel": "gpt-6.3-astra",
   "defaultThinkingLevel": "high",
   "hideThinkingBlock": true,
   "enabledModels": [
@@ -10,10 +10,14 @@
     "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
     "mongodb-ai-gateway/gpt-6.1-sol",
     "mongodb-ai-gateway/gpt-6-luna",
-    "mongodb-ai-gateway/gpt-6.2-sol"
+    "mongodb-ai-gateway/gpt-6.2-sol",
+    "mongodb-ai-gateway/gpt-6.3-astra"
   ],
   "theme": "dark",
   "externalEditor": "nvim",
+  "skills": [
+    "~/.claude/skills"
+  ],
   "retry": {
     "enabled": true,
     "maxRetries": 3,
@@ -35,5 +39,5 @@
   "warnings": {
     "anthropicExtraUsage": false
   },
-  "lastChangelogVersion": "1.6.0"
+  "lastChangelogVersion": "1.10.0"
 }
