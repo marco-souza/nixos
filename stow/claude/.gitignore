@@ -29,3 +29,9 @@
 .claude/plans/
 .claude/.last-update-result.json
 .claude/*.bak
+
+# oncall buddy
+.claude/oncall/
+
+# mac os
+.DS_Store

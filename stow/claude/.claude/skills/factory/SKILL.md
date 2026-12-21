@@ -1,6 +1,11 @@
 ---
 name: factory
-description: Drive the software factory CLI. Use when the user types /factory <feature>, /factory status, or /factory approve|feedback|unblock|run|discard|logs|dashboard <job>. Starts a job that grills the user on requirements, then plans, builds, reviews and validates it into a pull request, or does the work and writes a report when no code is needed; PR feedback starts a new cycle.
+description: >
+  Drive the factory CLI and Rex job console. Use for /factory <feature>,
+  /factory status, or /factory approve|feedback|unblock|run|discard|logs.
+  Routes confirmed requirements to a short or long circuit, or delivers a
+  report without a PR. Explicit feedback starts a new cycle or queues at a
+  safe checkpoint.
 ---
 
 # Factory
@@ -14,16 +19,15 @@ If `factory` is not found, tell the user to run `mise run install` in
 
 | User types | Run |
 | --- | --- |
-| `/factory <feature>` | `factory new -- "<feature>"`, then the grill below. Add `--base <branch>` or `--stack <PR#>` when the user names a branch or PR to start from, and `--harness pi` when the user asks for pi |
-| `/factory answer <job> [<text>]` | `factory answer <job> -- "<text>"`: resumes a grill (no text shows the pending question) |
+| `/factory <feature>` | `factory new -- "<feature>"`; add requested flags |
+| `/factory answer <job> [<text>]` | `factory answer <job> -- "<text>"`; omit text for the prompt |
 | `/factory status` | `factory status` |
-| `/factory approve <job>` | `factory approve <job>` |
-| `/factory feedback <job> [<note>]` | `factory feedback <job> -- "<note>"` |
-| `/factory unblock <job> <decision>` | `factory unblock <job> -- "<decision>"`: settles what a failed or blocked step stopped on, and reruns that step |
-| `/factory run <job>` | `factory run <job>` |
+| `/factory approve <job>` | `factory approve <job>`; marks human review complete but never merges |
+| `/factory feedback <job> [<note>]` | `factory feedback <job> -- "<note>"`; queues while running |
+| `/factory unblock <job> <decision>` | `factory unblock <job> -- "<decision>"` |
+| `/factory run <job>` | `factory run <job>`; retries or resumes a paused job |
 | `/factory logs <job> [<role>]` | `factory logs <job> [<role>]` |
 | `/factory discard <job>` | confirm with the user first, then `factory discard <job> --yes` |
-| `/factory dashboard` | `factory dashboard`, in the background; give the user the URL it prints |
 
 Pass the feature or note as one argument. If it contains double quotes,
 `$`, backticks or newlines, write it to a temp file and pass `"$(cat <file>)"`
@@ -66,3 +70,17 @@ feedback sent it back), start the same loop with `factory answer <job>`.
 When a job stopped on a failure (a blocked step, a missing access), show the
 user the reason. Their decision goes to `factory unblock <job> -- "<decision>"`,
 which reruns only that step; `factory feedback` would start a whole new cycle.
+
+## Rex console
+
+After the chat grill is confirmed, each new job opens a
+`factory-<job>-<repo-hash>` Rex session. Use `factory status` to list jobs
+and route reasons. Rex's Factory
+palette actions can show status, reopen, worker logs, approve, send feedback,
+retry, unblock and discard. The discard action confirms before removing
+anything. Human approval never merges the PR.
+
+Closing a running job's Rex session pauses its driver and workers; the saved
+job state and completed checkpoints remain. `factory run <job>` reopens the
+session and resumes. A Rex timeout or connection error is not proof that the
+session closed, so never retry a launch solely because of a connection error.
