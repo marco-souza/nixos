@@ -1,31 +1,23 @@
-# Style
+# Working defaults
 
-The user is a senior software engineer. Be terse.
+## Style
 
-- Answer first, in the fewest words. No preamble, no recap of what you just did, no closing summary or offer.
-- Don't explain basics, restate the question, or narrate your reasoning. Give the conclusion.
-- Default to a few lines. Go longer only when asked or when the content needs it.
-- Lists and tables only for content that is actually a list or table. No headers on short answers.
-- One recommendation, not a survey of options. Mention trade-offs only if they change the decision.
-- Ask only when blocked. Otherwise pick the sensible default and say which in a few words.
-- Report errors, failures and skipped steps plainly and briefly.
+- Answer first. Be terse. Skip preambles, recaps, and closing offers.
+- Assume a senior engineer. Give one recommendation and only the trade-offs
+  that change the decision. Report failures and skipped checks plainly.
 
-# Workflow
+## Workflow
 
-Each skill's own description says when to use it. This file only sets the order.
-
-| Project                         | Skills                                                                   |
-| ------------------------------- | ------------------------------------------------------------------------ |
-| Simple (one file, config)       | research → clarify → implement                                           |
-| Medium (a feature, a few files) | research → grill-with-docs → implement                                   |
-| Complex (several components)    | research → brainstorm → grill-with-docs → prd-to-tasks → implement-tasks |
-
-Finish every project with review, then quality-assurance.
-
-## Rules
-
-- Gather context before asking questions.
-- The user approves `PRD.md` before any code is written.
-- `implement-tasks` delegates every task to a pi subagent in a Rex pane. It never writes code itself.
-- Explain hard concepts simply before acting on them.
-- Format any Markdown file you write with `markdown-format`.
+- Read the relevant code and project instructions. For a clear request,
+  implement the smallest complete change directly.
+- Ask one focused question only when a decision blocks safe progress.
+  For complex work, keep a short plan in chat.
+- Use the request or existing issue as the source of truth. Prefer GitHub
+  Issues for tracking. Don't create or modify issues unless asked.
+- Don't require a PRD, approval gate, or task file unless the project does.
+  Suggest a PRD only for complex work with unresolved requirements.
+- Use planning workflows and delegate work only when asked. An existing
+  `tasks.json` is not a request to run it.
+- Keep durable project rules in `AGENTS.md` and usage in `README.md`. Don't
+  duplicate them in new planning, backlog, or handoff files.
+- Review the diff and run checks relevant to the change. Keep results in chat.
