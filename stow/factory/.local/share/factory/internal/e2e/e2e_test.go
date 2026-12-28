@@ -407,7 +407,9 @@ func stateIs(t testing.TB, j job.Job, stage job.Stage, waiting job.WaitingFor) {
 }
 
 func TestE2E(t *testing.T) {
+	t.Parallel()
 	t.Run("happy path: new → human-review → approve → done", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{})
 		contains(t, "first question", w.asked, "Who is it for?")
 		transcript, err := os.ReadFile(filepath.Join(w.paths.GrillDir, "transcript.md"))
@@ -495,6 +497,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("short route verifies evidence before opening a ready PR", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"short"}}, options{})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -523,6 +526,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("new Rex jobs dispatch workers and driver through fake Rex", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"short"}}, options{rex: true})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -537,6 +541,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("queued feedback drafts a ready PR before the next cycle", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"long"}}, options{rex: true})
 		eq(t, "run", w.run(), driver.Waiting)
 		before := w.load()
@@ -568,6 +573,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("failed short evidence leaves no ready PR", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"short"}, "missingCheck": {"1"}}, options{})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -578,6 +584,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("risk discovered in short promotes the same job and branch", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"short"}, "promote": {"1"}}, options{})
 		branch := w.load().Branch
 		eq(t, "run", w.run(), driver.Waiting)
@@ -596,6 +603,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("independent long tasks use isolated worktrees and integrate before validation", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"long"}, "parallel": {"1"}}, options{rex: true})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -628,6 +636,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("dependent wave waits until parallel tasks integrate", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"long"}, "waves": {"1"}}, options{rex: true})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -645,6 +654,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("overlapping parallel tasks replan before either commit is integrated", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"circuit": {"long"}, "parallel": {"1"}, "overlap": {"1"}}, options{rex: true})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -663,6 +673,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("build-judge CHANGES twice then APPROVE", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"build-judge": {"CHANGES", "CHANGES", "APPROVE"}}, options{})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -684,6 +695,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("validation ENV once then PASS", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"validation-judge": {"ENV", "PASS"}}, options{})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -710,6 +722,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("feedback on done", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{})
 		eq(t, "run", w.run(), driver.Waiting)
 		w.approve()
@@ -737,6 +750,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("without commandFor a run fails fast and no real agent starts", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{realAgents: true})
 		j := w.load()
 		eq(t, "stage", j.Stage, job.StageRequirements)
@@ -761,6 +775,7 @@ func TestE2E(t *testing.T) {
 	})
 
 	t.Run("NoCommits: a build that leaves no commit opens no PR", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"noCommit": {"1"}}, options{})
 		eq(t, "run", w.run(), driver.Waiting)
 		j := w.load()
@@ -773,7 +788,9 @@ func TestE2E(t *testing.T) {
 }
 
 func TestPerJobBaseDeliverableAccessUnblockArchive(t *testing.T) {
+	t.Parallel()
 	t.Run("a stacked job starts from the PR head, opens its PR against it, and titles it from the template", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{
 			config: map[string]any{"prTitle": "[{type}][{ticket}] {summary}"},
 			new:    app.NewOptions{Stack: "7"},
@@ -801,6 +818,7 @@ func TestPerJobBaseDeliverableAccessUnblockArchive(t *testing.T) {
 	})
 
 	t.Run("a report job: no PR or push, a blocked reporter resumes with the decision, then delivers", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"deliverable": {"report"}, "reporter": {"BLOCKED", "READY"}}, options{})
 		j := w.load()
 		eq(t, "stage", j.Stage, job.StageReport)
@@ -834,6 +852,7 @@ func TestPerJobBaseDeliverableAccessUnblockArchive(t *testing.T) {
 	})
 
 	t.Run("a missing access stops the job in preflight, before any PR; a retry goes on", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"access": {"gh CLI logged in"}, "access-checker": {"BLOCKED", "READY"}}, options{})
 		j := w.load()
 		stateIs(t, j, job.StageNeedsHuman, job.WaitFailure)
@@ -854,6 +873,7 @@ func TestPerJobBaseDeliverableAccessUnblockArchive(t *testing.T) {
 	})
 
 	t.Run("discard archives the job folder, so the next job gets the same id", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{})
 		_, err := app.Discard(t.Context(), w.repo.Repo, w.id, w.deps)
 		must(t, err)
@@ -872,7 +892,9 @@ func TestPerJobBaseDeliverableAccessUnblockArchive(t *testing.T) {
 }
 
 func TestTheGrill(t *testing.T) {
+	t.Parallel()
 	t.Run("a turn asks, shows the pending question again, takes the answer, then finishes", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{noGrill: true})
 		contains(t, "question", w.asked, "Who is it for?")
 		// No answer yet: the same question, and no new agent.
@@ -890,6 +912,7 @@ func TestTheGrill(t *testing.T) {
 	})
 
 	t.Run("a long turn logs a heartbeat with its latest tool call", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, testkit.Scenario{"sleepMs": {"600"}}, options{noGrill: true, heartbeat: 100})
 		beat := regexp.MustCompile(`^… ` + regexp.QuoteMeta(w.id) + `: requirements running \d+s, last: Read {2}AGENTS\.md$`)
 		w.mu.Lock()
@@ -907,6 +930,7 @@ func TestTheGrill(t *testing.T) {
 	})
 
 	t.Run("an answer with no pending question, or outside the grill, is refused", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{noGrill: true})
 		// The grill agent left no question behind.
 		must(t, os.Remove(filepath.Join(w.paths.GrillDir, "question.md")))
@@ -926,6 +950,7 @@ func TestTheGrill(t *testing.T) {
 }
 
 func TestHarnessIsChosenPerJob(t *testing.T) {
+	t.Parallel()
 	// seen is every harness CommandFor got, and whether a browser role was one of the agents.
 	seen := func(t *testing.T, w *world) (all []config.Harness, browser bool) {
 		t.Helper()
@@ -939,6 +964,7 @@ func TestHarnessIsChosenPerJob(t *testing.T) {
 	}
 
 	t.Run("pi: job.json says pi and every agent, browser roles included, gets pi", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{new: app.NewOptions{Harness: config.Pi}})
 		eq(t, "run", w.run(), driver.Waiting)
 		data, err := os.ReadFile(w.paths.JobFile)
@@ -954,6 +980,7 @@ func TestHarnessIsChosenPerJob(t *testing.T) {
 	})
 
 	t.Run("no flag: claude", func(t *testing.T) {
+		t.Parallel()
 		w := setup(t, nil, options{noGrill: true})
 		data, err := os.ReadFile(w.paths.JobFile)
 		must(t, err)
@@ -965,6 +992,7 @@ func TestHarnessIsChosenPerJob(t *testing.T) {
 	})
 
 	t.Run("an unknown harness fails before any job folder, branch or worktree", func(t *testing.T) {
+		t.Parallel()
 		r := testkit.TempRepo(t)
 		root := filepath.Dir(r.Repo)
 		exec := envRunner{env: map[string]string{"FAKE_GH_DIR": root}}
@@ -985,6 +1013,7 @@ func TestHarnessIsChosenPerJob(t *testing.T) {
 }
 
 func TestFailureTail(t *testing.T) {
+	t.Parallel()
 	w := setup(t, nil, options{config: map[string]any{
 		"hooks": map[string]string{"prOpened": "seq 1 25; exit 1"},
 	}})
