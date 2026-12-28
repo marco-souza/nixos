@@ -1,6 +1,6 @@
 {
   "defaultProvider": "mongodb-ai-gateway",
-  "defaultModel": "gpt-6.3-astra",
+  "defaultModel": "gpt-6.2-sol",
   "defaultThinkingLevel": "high",
   "hideThinkingBlock": true,
   "enabledModels": [
