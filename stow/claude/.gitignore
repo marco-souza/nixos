@@ -30,6 +30,9 @@
 .claude/.last-update-result.json
 .claude/*.bak
 
+## Claude guards
+.claude/*-guard/
+
 # oncall buddy
 .claude/oncall/
 
