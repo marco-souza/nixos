@@ -1,10 +1,12 @@
+---@param ctx Rex.ActionContext
+---@return string
 local function factory_cwd(ctx)
-  if not ctx.session_id or not ctx.block_id then
+  local block = ctx.block_id
+  if not ctx.session_id or not block then
     error("run this action from a terminal in the repository", 0)
   end
-  local block = ctx.block_id
-  local view, viewErr = rex.session.view({ session_id = ctx.session_id })
-  if not viewErr then
+  local view = rex.session.view({ session_id = ctx.session_id })
+  if view then
     for _, window in ipairs(view.windows or {}) do
       for _, layer in ipairs(window.layers or {}) do
         for _, candidate in ipairs(layer.blocks or {}) do
@@ -17,19 +19,19 @@ local function factory_cwd(ctx)
     session_id = ctx.session_id,
     block_id = block,
   })
-  if err then error(err, 0) end
+  if not cwd then error(err, 0) end
   local path = cwd.pwd or ""
   if path == "" then
     local process, processErr = rex.call("com.superlogical.terminal.process", {
       session_id = ctx.session_id,
       block_id = block,
     })
-    if processErr then error(processErr, 0) end
+    if not process then error(processErr, 0) end
     local foreground = process.foreground or process.child
     path = foreground and foreground.cwd or ""
     if path == "" then
       for _, ancestor in ipairs(process.ancestors or {}) do
-        if ancestor.cwd then path = ancestor.cwd end
+        path = ancestor.cwd or path
       end
     end
   end
@@ -38,6 +40,9 @@ local function factory_cwd(ctx)
   return path
 end
 
+---@param ctx Rex.ActionContext
+---@param argv string[]
+---@return string
 local function factory_exec(ctx, argv)
   local home = os.getenv("HOME") or ""
   local binary = os.getenv("FACTORY_BIN") or (home .. "/.local/bin/factory")
@@ -48,15 +53,21 @@ local function factory_exec(ctx, argv)
   return result.stdout
 end
 
+---@param ctx Rex.ActionContext
+---@return string
 local function factory_job(ctx)
   if not ctx.session_id then error("run this action from a Factory job session", 0) end
   local session, err = rex.session.view({ session_id = ctx.session_id })
-  if err then error(err, 0) end
+  if not session then error(err, 0) end
   local id = (session.label or ""):match("^factory%-(.+)%-[0-9a-f]+$")
   if not id then error("this is not a Factory job session", 0) end
   return id
 end
 
+---@param ctx Rex.ActionContext
+---@param args { value?: string }?
+---@param command string
+---@return { output: string }
 local function factory_command(ctx, args, command)
   local argv = { "factory", command, factory_job(ctx) }
   if args and args.value and args.value ~= "" then
@@ -80,6 +91,7 @@ rex.action {
   title = "Factory: Reopen Job",
   category = "Factory",
   args = { value = "string" },
+  ---@param args { value: string }
   run = function(ctx, args)
     return { output = factory_exec(ctx, { "factory", "run", args.value }) }
   end,
@@ -97,6 +109,7 @@ rex.action {
   title = "Factory: Show Worker Logs",
   category = "Factory",
   args = { value = "string?" },
+  ---@param args { value?: string }
   run = function(ctx, args)
     local argv = { "factory", "logs", factory_job(ctx) }
     if args and args.value and args.value ~= "" then table.insert(argv, args.value) end
@@ -116,6 +129,7 @@ rex.action {
   title = "Factory: Send Feedback",
   category = "Factory",
   args = { value = "string?" },
+  ---@param args { value?: string }
   run = function(ctx, args) return factory_command(ctx, args, "feedback") end,
 }
 
@@ -151,5 +165,6 @@ rex.action {
   title = "Factory: Unblock",
   category = "Factory",
   args = { value = "string" },
+  ---@param args { value: string }
   run = function(ctx, args) return factory_command(ctx, args, "unblock") end,
 }
