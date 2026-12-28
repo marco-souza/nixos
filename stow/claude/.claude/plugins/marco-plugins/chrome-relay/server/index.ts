@@ -14,6 +14,7 @@ const PORT = Number(process.env.CHROME_RELAY_PORT ?? 18765);
 // chrome-extension:// origin is accepted; web pages are always rejected.
 const PINNED_EXTENSION_ID = process.env.CHROME_RELAY_EXTENSION_ID ?? "";
 const CALL_TIMEOUT_MS = 30_000;
+const PROBE_TIMEOUT_MS = 3_000;
 
 const log = (...a: unknown[]) => console.error("[chrome-relay]", ...a);
 
@@ -45,7 +46,7 @@ let clientWs: WebSocket | null = null;
 const clientPending = new Map<number, Pending>();
 let nextClientId = 1;
 
-type WsData = { kind: "ext" | "client" };
+type WsData = { kind: "ext" | "client"; info?: Record<string, unknown> };
 
 function startOwner(): boolean {
   try {
@@ -70,9 +71,11 @@ function startOwner(): boolean {
         open(ws) {
           if (ws.data.kind === "client") return;
           // First browser wins. Replacing would make two browsers with the
-          // extension kick each other out forever.
+          // extension kick each other out forever. The exception is a dead holder:
+          // reloading the extension can leave its old service worker running with the
+          // socket open while every chrome.* call fails with "No SW".
           if (ext) {
-            ws.close(4001, "another browser is already connected");
+            void replaceIfDead(ext, ws);
             return;
           }
           ext = ws;
@@ -104,7 +107,8 @@ function startOwner(): boolean {
             return;
           }
           if (msg.type === "hello") {
-            extInfo = msg.info ?? {};
+            ws.data.info = msg.info ?? {};
+            if (ext === ws) extInfo = ws.data.info!;
             return;
           }
           if (msg.type === "ping") {
@@ -122,11 +126,7 @@ function startOwner(): boolean {
           if (ws.data.kind === "ext" && ext === ws) {
             ext = null;
             log("extension disconnected");
-            for (const [id, p] of pending) {
-              clearTimeout(p.timer);
-              p.reject(new Error("browser extension disconnected"));
-              pending.delete(id);
-            }
+            failPending("browser extension disconnected");
           }
         },
       },
@@ -142,6 +142,35 @@ function startOwner(): boolean {
   relayError = null;
   log(`listening on ws://127.0.0.1:${PORT} (owner)`);
   return true;
+}
+
+function failPending(reason: string) {
+  for (const [id, p] of pending) {
+    clearTimeout(p.timer);
+    p.reject(new Error(reason));
+    pending.delete(id);
+  }
+}
+
+// Keep the current browser if it can still list its tabs, else hand over to the new one.
+async function replaceIfDead(current: ServerWebSocket<WsData>, incoming: ServerWebSocket<WsData>) {
+  const alive = await Promise.race([
+    callBrowser("tabs").then(
+      () => true,
+      () => false,
+    ),
+    Bun.sleep(PROBE_TIMEOUT_MS).then(() => false),
+  ]);
+  if (incoming.readyState !== WebSocket.OPEN) return;
+  if (ext && (alive || ext !== current)) {
+    incoming.close(4001, "another browser is already connected");
+    return;
+  }
+  ext = incoming;
+  extInfo = incoming.data.info ?? {};
+  failPending("browser extension was replaced");
+  current.close(4001, "replaced: not answering");
+  log("extension replaced (the previous one was not answering)");
 }
 
 function failClientPending(reason: string) {
