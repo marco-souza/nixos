@@ -11,7 +11,7 @@ pi = "latest"
 claude-code = "latest"
 bun = "latest"
 deno = "latest"
-odin = "dev-2026-11a"
+odin = "dev-2026-12a"
 gh = "latest"
 
 # internals
